@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -33,9 +36,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import community.goods.core.community.CommunityRepository
 import kotlinx.coroutines.CancellationException
@@ -121,8 +128,8 @@ internal fun ActionError(action: Actions) {
 }
 
 @Composable
-internal fun CommunityPhoto(repository: CommunityRepository, image: String?, label: String, ratio: Float = 1.33f) {
-    val bitmap by produceState<Bitmap?>(null, repository, image) {
+private fun communityBitmap(repository: CommunityRepository, image: String?): State<Bitmap?> =
+    produceState<Bitmap?>(null, repository, image) {
         value = null
         if (image != null) {
             value = try {
@@ -134,6 +141,29 @@ internal fun CommunityPhoto(repository: CommunityRepository, image: String?, lab
             }
         }
     }
+@Composable
+internal fun CommunityAvatar(repository: CommunityRepository, image: String?, label: String, diameter: Dp = 36.dp) {
+    val bitmap by communityBitmap(repository, image)
+    val background = MaterialTheme.colorScheme.primaryContainer
+    val foreground = MaterialTheme.colorScheme.onPrimaryContainer
+    Box(Modifier.size(diameter).clip(CircleShape).background(background)) {
+        val photo = bitmap
+        if (photo != null) {
+            Image(photo.asImageBitmap(), label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(foreground, radius = size.width * 0.125f,
+                    center = Offset(size.width * 0.5f, size.height * 0.34f))
+                drawOval(foreground, topLeft = Offset(size.width * 0.25f, size.height * 0.52f),
+                    size = Size(size.width * 0.50f, size.height * 0.29f))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CommunityPhoto(repository: CommunityRepository, image: String?, label: String, ratio: Float = 1.33f) {
+    val bitmap by communityBitmap(repository, image)
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center) {
         val photo = bitmap
@@ -168,13 +198,13 @@ internal fun Field(label: String, value: String, onChange: (String) -> Unit, mul
 }
 
 @Composable
-internal fun PhotoPicker(selected: Uri?, enabled: Boolean, onPhoto: (Uri) -> Unit) {
+internal fun PhotoPicker(selected: Uri?, enabled: Boolean, label: String? = null, onPhoto: (Uri) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPhoto(uri)
     }
     Button(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         enabled = enabled) {
-        Text(if (selected == null) "选择照片" else "已选择照片 · 更换")
+        Text(label ?: if (selected == null) "选择照片" else "已选择照片 · 更换")
     }
 }
 

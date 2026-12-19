@@ -26,7 +26,7 @@ python3 -m venv .venv
 
 ## 发布应用内更新
 
-安卓端首次装入支持更新的版本后，每次启动会查询同一个 Mac API。没有新版或服务暂时离线时，可以继续使用 App。
+安卓端首次装入支持更新的版本后，打开和返回 App 时会查询同一个 Mac API，停留在前台期间每 60 秒查询一次。没有新版或服务暂时离线时，可以继续使用 App。
 
 1. 在安卓工程增加 `versionCode`，并按需更新 `versionName`。用原来的签名重新构建 APK。
 2. 在 `server/` 使用 Android SDK Build Tools 验证并发布安装包。
@@ -37,8 +37,11 @@ python3 -m venv .venv
 
    默认使用 `../android/dist/goods-lan.apk`。也可传 APK 的绝对路径。如果 SDK 不在默认位置，设置 `ANDROID_HOME` 或 `GOODS_ANDROID_BUILD_TOOLS`。
 
-发布脚本从 APK 读取包名、版本和签名，计算文件校验值，然后原子切换 `data/updates/latest.json`。发布新包不要求重启已加载更新接口的服务。首次升级服务端代码时，需要在原终端按 Ctrl+C，再执行 `./run-lan.sh`。
+发布脚本从 APK 读取包名、版本和签名，计算文件校验值，然后原子切换 `data/updates/latest.json`。服务器每次收到版本查询都会读取这份清单。运行发布命令时，让原服务终端继续运行即可。只有服务端代码发生变更时才需重启，例如本次首次启用商品多图接口，需要在原服务终端按 Ctrl+C，再执行 `./run-lan.sh`。
 
 ## 加载演示内容
 
 在 `server/` 执行 `PYTHONPATH=src python3 scripts/seed_demo.py`，会为当前数据库加入四个演示掌柜、十二件收藏和八条在售记录。若使用了虚拟环境，请用 `.venv/bin/python`。重复运行保留已有记录。演示账号密码只写入数据库旁的私有 JSON 文件，图片与示例定义位于 `demo_assets/`。
+
+
+如需更多首页内容，运行 `PYTHONPATH=src .venv/bin/python scripts/seed_demo.py --gallery`。该命令为本地数据库增加 50 个公开掌柜，每个包含头像、藏品封面、简介和标签。重复运行不会重复创建账号或覆盖头像。素材位于 `demo_assets/gallery/`，这些图片由 imagegen 生成，主题包括星空、森林、海洋、茶会、节庆与旅行。

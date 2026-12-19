@@ -11,34 +11,44 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import community.goods.core.update.AndroidRelease
 import community.goods.core.update.UpdateRepository
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+private val updateDialogProperties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
 
 private sealed interface UpdateState {
+    val release: AndroidRelease? get() = null
     data object Idle : UpdateState
-    data class Downloading(val release: AndroidRelease) : UpdateState
-    data class Ready(val release: AndroidRelease, val apk: File) : UpdateState
-    data class Failed(val release: AndroidRelease) : UpdateState
+    data class Downloading(override val release: AndroidRelease) : UpdateState
+    data class Ready(override val release: AndroidRelease, val apk: File) : UpdateState
+    data class Failed(override val release: AndroidRelease) : UpdateState
 }
 
 @Composable
 fun AppUpdates(repository: UpdateRepository, serverIp: String) {
     val context = LocalContext.current
     var status by remember(serverIp) { mutableStateOf<UpdateState>(UpdateState.Idle) }
-    var retry by remember(serverIp) { mutableIntStateOf(0) }
-    var postponed by remember(serverIp) { mutableStateOf(false) }
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    var postponedCode by remember(serverIp) { mutableStateOf(0L) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+
+    fun postpone(release: AndroidRelease) {
+        postponedCode = release.code
+        status = UpdateState.Idle
+    }
     var launchError by remember(serverIp) { mutableStateOf(false) }
     var installationAllowed by remember {
         mutableStateOf(context.packageManager.canRequestPackageInstalls())
@@ -66,30 +76,38 @@ fun AppUpdates(repository: UpdateRepository, serverIp: String) {
         }
     }
 
-    LaunchedEffect(repository, serverIp, retry, postponed) {
-        if (postponed) return@LaunchedEffect
-        val release = try {
-            repository.latest(serverIp)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            null
-        }
-        if (release == null) {
-            status = UpdateState.Idle
-            return@LaunchedEffect
-        }
-        status = UpdateState.Downloading(release)
-        status = try {
-            UpdateState.Ready(release, repository.download(serverIp, release))
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            UpdateState.Failed(release)
+    LaunchedEffect(repository, serverIp, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val release = try {
+                    repository.latest(serverIp)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+                if (release != null && release.code > maxOf(postponedCode, status.release?.code ?: 0L)) {
+                    launchError = false
+                    status = UpdateState.Downloading(release)
+                }
+                delay(60_000)
+            }
         }
     }
 
     val current = status
+    LaunchedEffect(repository, serverIp, current) {
+        if (current is UpdateState.Downloading) {
+            status = try {
+                UpdateState.Ready(current.release, repository.download(serverIp, current.release))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                UpdateState.Failed(current.release)
+            }
+        }
+    }
+
     LaunchedEffect(current, lifecycleState) {
         if (current is UpdateState.Ready && !installerOpened &&
             lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -103,15 +121,17 @@ fun AppUpdates(repository: UpdateRepository, serverIp: String) {
     when (current) {
         UpdateState.Idle -> Unit
         is UpdateState.Downloading -> AlertDialog(
-            onDismissRequest = { postponed = true; status = UpdateState.Idle },
+            onDismissRequest = {},
+            properties = updateDialogProperties,
             title = { Text("正在下载 ${current.release.name}") },
             text = { Text("下载完成后将校验安装包。") },
             confirmButton = {
-                TextButton(onClick = { postponed = true; status = UpdateState.Idle }) { Text("稍后") }
+                TextButton(onClick = { postpone(current.release) }) { Text("稍后") }
             },
         )
         is UpdateState.Ready -> AlertDialog(
-            onDismissRequest = { status = UpdateState.Idle },
+            onDismissRequest = {},
+            properties = updateDialogProperties,
             title = { Text("${current.release.name} 已下载") },
             text = {
                 Text(when {
@@ -138,14 +158,15 @@ fun AppUpdates(repository: UpdateRepository, serverIp: String) {
                     }
                 }) { Text(if (installationAllowed) "安装更新" else "允许安装更新") }
             },
-            dismissButton = { TextButton(onClick = { status = UpdateState.Idle }) { Text("稍后") } },
+            dismissButton = { TextButton(onClick = { postpone(current.release) }) { Text("稍后") } },
         )
         is UpdateState.Failed -> AlertDialog(
-            onDismissRequest = { status = UpdateState.Idle },
+            onDismissRequest = {},
+            properties = updateDialogProperties,
             title = { Text("更新未完成") },
             text = { Text("下载或校验未完成，请重试。") },
-            confirmButton = { TextButton(onClick = { retry++ }) { Text("重试") } },
-            dismissButton = { TextButton(onClick = { status = UpdateState.Idle }) { Text("稍后") } },
+            confirmButton = { TextButton(onClick = { status = UpdateState.Downloading(current.release) }) { Text("重试") } },
+            dismissButton = { TextButton(onClick = { postpone(current.release) }) { Text("稍后") } },
         )
     }
 }

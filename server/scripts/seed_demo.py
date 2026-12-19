@@ -30,10 +30,13 @@ def credentials(path: Path, fixtures: list[dict]) -> dict:
     return json.loads(path.read_text())
 
 
-def seed(database: Database, credential_path: Path) -> tuple[int, int, int]:
-    fixtures = json.loads((ASSETS / "fixtures.json").read_text())
+def seed(database: Database, credential_path: Path, gallery: bool = False) -> tuple[int, int, int]:
+    source = ASSETS / ("gallery/fixtures.json" if gallery else "fixtures.json")
+    fixtures = json.loads(source.read_text())
     photo_names = {item["photo"] for fixture in fixtures for item in fixture["items"]}
-    photos = {name: (ASSETS / "photos" / f"{name}.jpg").read_bytes() for name in photo_names}
+    photos = {name: (source.parent / "photos" / f"{name}.jpg").read_bytes() for name in photo_names}
+    avatars = {fixture["key"]: (source.parent / "avatars" / f'{fixture["key"]}.jpg').read_bytes()
+               for fixture in fixtures if gallery}
     database.initialize()
     hasher = PasswordHasher()
 
@@ -57,6 +60,13 @@ def seed(database: Database, credential_path: Path) -> tuple[int, int, int]:
                     )
 
                 connection.execute("INSERT OR IGNORE INTO cabinets VALUES (?,?)", (owner, fixture["cabinet"]))
+                if gallery and not connection.execute(
+                    "SELECT image_id FROM profile_avatars WHERE owner_id=?", (owner,),
+                ).fetchone():
+                    avatar_id = demo_id(fixture["key"] + "/avatar")
+                    connection.execute("INSERT INTO community_images VALUES (?,?,?)",
+                                       (avatar_id, owner, avatars[fixture["key"]]))
+                    connection.execute("INSERT INTO profile_avatars VALUES (?,?)", (owner, avatar_id))
                 school = fixture["school"]
                 connection.execute("INSERT OR IGNORE INTO campus_profiles VALUES (?,?,?)",
                                    (owner, school, school.casefold()))
@@ -97,9 +107,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path,
                         default=Path(os.getenv("GOODS_DATABASE", "data/goods.sqlite3")))
+    parser.add_argument("--gallery", action="store_true", help="加载 50 个公开掌柜")
     options = parser.parse_args()
     path = options.database
-    credential_path = path.with_name(f"{path.stem}-demo-accounts.json")
-    accounts, goods, listings = seed(Database(path), credential_path)
+    suffix = "gallery-demo-accounts" if options.gallery else "demo-accounts"
+    credential_path = path.with_name(f"{path.stem}-{suffix}.json")
+    accounts, goods, listings = seed(Database(path), credential_path, gallery=options.gallery)
     print(f"演示数据已就绪：{accounts} 个账号、{goods} 件收藏、{listings} 件出售商品")
     print(f"演示登录账号及密码：{credential_path.resolve()}")

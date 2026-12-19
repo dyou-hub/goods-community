@@ -26,7 +26,23 @@ class CabinetInput(BaseModel):
     order: list[str] | None = None
 
 
-class GoodsFields(BaseModel):
+class PhotoFields(BaseModel):
+    photo: Photo | None = None
+    photos: list[Photo] | None = Field(default=None, min_length=1, max_length=5)
+
+    def decoded_photos(self, *, required: bool = True) -> list[bytes] | None:
+        if self.photos is not None and self.photo is not None:
+            raise HTTPException(status_code=422, detail="Use either photo or photos")
+        if self.photos is not None:
+            return [CommunityRules.photo(photo) for photo in self.photos]
+        if self.photo is not None:
+            return [CommunityRules.photo(self.photo)]
+        if required:
+            raise HTTPException(status_code=422, detail="Provide one to five photos")
+        return None
+
+
+class GoodsFields(PhotoFields):
     note: Note
     title: OptionalName = ""
     work: OptionalName = ""
@@ -35,16 +51,7 @@ class GoodsFields(BaseModel):
     tags: list[Annotated[str, StringConstraints(max_length=40)]] = Field(default_factory=list, max_length=5)
 
 
-class GoodsInput(GoodsFields):
-    photo: Photo
-
-
-class GoodsEdit(GoodsFields):
-    photo: Photo | None = None
-
-
-class ListingInput(BaseModel):
-    photo: Photo
+class ListingInput(PhotoFields):
     title: Name
     note: Note
     price_cents: int | None = Field(default=None, gt=0, le=100_000_000)
@@ -62,12 +69,16 @@ class BlockInput(BaseModel):
     blocked: bool
 
 
+class AvatarInput(BaseModel):
+    photo: Annotated[str, StringConstraints(max_length=1_398_104)]
+
+
 class SchoolInput(BaseModel):
     school: OptionalName
 
 
 class ReportInput(BaseModel):
-    kind: Literal["cabinet", "goods", "comment", "listing"]
+    kind: Literal["cabinet", "goods", "comment", "listing", "cabinet_comment"]
     target_id: Name
     reason: Note
 
@@ -92,9 +103,20 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
                 "tags": store.tags(user.id, ""),
                 "matching_tags": store.tags(user.id, q.strip()) if q.strip() else []}
 
+    @router.get("/feed")
+    def feed(user: Active, q: str = Query("", max_length=100), tag: str = Query("", max_length=40)):
+        query = q.strip()
+        return {"goods": store.goods_feed(user.id, query, tag.strip()),
+                "tags": store.goods_tags(user.id, ""),
+                "matching_tags": store.goods_tags(user.id, query) if query else []}
+
     @router.get("/cabinets/{owner}")
     def cabinet(owner: str, user: Active):
         return store.cabinet(user.id, owner)
+
+    @router.post("/cabinets/{owner}/comments", status_code=204)
+    def comment_on_cabinet(owner: str, body: TextInput, user: Active):
+        store.comment_on_cabinet(user.id, owner, body.body)
 
     @router.put("/cabinet")
     def save_cabinet(body: CabinetInput, user: Active):
@@ -103,8 +125,8 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
         return store.cabinet(user.id, user.id)
 
     @router.post("/goods", status_code=201)
-    def create_goods(body: GoodsInput, user: Active):
-        goods = store.add_goods(user.id, CommunityRules.photo(body.photo), body.title, body.note,
+    def create_goods(body: GoodsFields, user: Active):
+        goods = store.add_goods(user.id, body.decoded_photos(), body.title, body.note,
                                 body.work, body.character, body.category, CommunityRules.tags(body.tags))
         return {"id": goods}
 
@@ -113,10 +135,13 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
         return store.goods(user.id, item)
 
     @router.put("/goods/{item}", status_code=204)
-    def edit_goods(item: str, body: GoodsEdit, user: Active):
-        photo = CommunityRules.photo(body.photo) if body.photo is not None else None
-        store.edit_goods(user.id, item, photo, body.title, body.note, body.work, body.character,
+    def edit_goods(item: str, body: GoodsFields, user: Active):
+        store.edit_goods(user.id, item, body.decoded_photos(required=False), body.title, body.note, body.work, body.character,
                          body.category, CommunityRules.tags(body.tags))
+
+    @router.delete("/goods/{item}", status_code=204)
+    def delete_goods(item: str, user: Active):
+        store.delete_goods(user.id, item)
 
     @router.post("/goods/{item}/comments", status_code=204)
     def comment(item: str, body: TextInput, user: Active):
@@ -134,7 +159,7 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
 
     @router.post("/listings", status_code=201)
     def publish(body: ListingInput, user: Active):
-        item = store.add_listing(user.id, CommunityRules.photo(body.photo),
+        item = store.add_listing(user.id, body.decoded_photos(),
                                  body.title, body.note, body.price_cents)
         return {"id": item}
 
@@ -165,6 +190,10 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
     @router.get("/settings")
     def settings(user: Active):
         return store.settings(user.id)
+
+    @router.put("/settings/avatar")
+    def set_avatar(body: AvatarInput, user: Active):
+        return {"id": store.set_avatar(user.id, CommunityRules.photo(body.photo))}
 
     @router.put("/settings/school", status_code=204)
     def set_school(body: SchoolInput, user: Active):

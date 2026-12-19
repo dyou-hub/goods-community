@@ -28,6 +28,16 @@ class CommunityTest(unittest.TestCase):
                 root = "/api/v1/community"
                 self.assertEqual(client.get(root + "/home").status_code, 401)
                 self.assertEqual(client.get(root + "/home", headers=buyer).json()["cabinets"], [])
+                avatar = client.put(root + "/settings/avatar", headers=seller, json={"photo": PHOTO})
+                self.assertEqual(avatar.status_code, 200, avatar.text)
+                old_avatar_id = avatar.json()["id"]
+                self.assertEqual(client.get(root + f"/images/{old_avatar_id}", headers=buyer).content, PHOTO_BYTES)
+                self.assertEqual(client.put(root + "/settings/avatar", headers=seller,
+                                            json={"photo": "not-a-jpeg"}).status_code, 422)
+                avatar_id = client.put(root + "/settings/avatar", headers=seller, json={"photo": PHOTO}).json()["id"]
+                self.assertNotEqual(avatar_id, old_avatar_id)
+                self.assertEqual(client.get(root + f"/images/{old_avatar_id}", headers=buyer).status_code, 404)
+                self.assertEqual(client.get(root + "/settings", headers=seller).json()["avatar_image"], avatar_id)
 
                 upload = client.post(root + "/goods", headers=seller, json={"photo": PHOTO, "note": "我的第一件收藏"})
                 self.assertEqual(upload.status_code, 201, upload.text)
@@ -38,6 +48,7 @@ class CommunityTest(unittest.TestCase):
                 self.assertEqual(cabinet.status_code, 200, cabinet.text)
                 feed = client.get(root + "/home?tag=徽章", headers=buyer).json()
                 self.assertEqual(feed["cabinets"][0]["owner_id"], owner)
+                self.assertEqual(feed["cabinets"][0]["avatar_image"], avatar_id)
                 image = feed["cabinets"][0]["cover_image"]
                 self.assertEqual(client.get(root + f"/images/{image}", headers=buyer).content, PHOTO_BYTES)
                 self.assertEqual(client.post(root + f"/goods/{item}/comments", headers=buyer,
@@ -79,6 +90,7 @@ class CommunityTest(unittest.TestCase):
                 self.assertEqual(client.put(root + f"/blocks/{owner}", headers=buyer,
                                             json={"blocked": True}).status_code, 204)
                 self.assertEqual(client.get(root + f"/images/{image}", headers=buyer).status_code, 404)
+                self.assertEqual(client.get(root + f"/images/{avatar_id}", headers=buyer).status_code, 404)
                 self.assertEqual(client.post(root + f"/threads/{visitor}", headers=seller,
                                              json={"body": "新消息"}).status_code, 404)
                 self.assertEqual(client.get(root + "/settings", headers=buyer).json()["blocked"][0]["peer_id"], owner)
@@ -88,3 +100,132 @@ class CommunityTest(unittest.TestCase):
 
             with TestClient(create_app(database)) as client:
                 self.assertEqual(client.get(root + f"/goods/{item}", headers=buyer).status_code, 200)
+
+    def test_listing_gallery_order_limits_and_archive_visibility(self):
+        with TemporaryDirectory() as directory, TestClient(create_app(Path(directory) / "db")) as client:
+            def register(username):
+                result = client.post("/api/v1/auth/register", json={"username": username, "password": "test"})
+                self.assertEqual(result.status_code, 201)
+                return {"Authorization": f"Bearer {result.json()['token']}"}
+
+            seller, buyer, stranger = [register(name) for name in ("seller", "buyer", "stranger")]
+            community = "/api/v1/community"
+            listings = f"{community}/listings"
+            images = [b"\xff\xd8\xff" + bytes([index]) + b"\xff\xd9" for index in range(5)]
+            photos = [base64.b64encode(image).decode() for image in images]
+            details = {"title": "展示用立牌", "note": "五张图片"}
+            for invalid in ({"photos": []}, {"photos": photos + photos[:1]}, {"photos": photos, "photo": PHOTO},
+                            {"photos": photos[:4] + ["invalid"]}, {}):
+                response = client.post(listings, headers=seller, json={**details, **invalid})
+                self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(client.get(listings, headers=seller).json(), [])
+
+            response = client.post(listings, headers=seller, json={**details, "photos": photos})
+            self.assertEqual(response.status_code, 201, response.text)
+            endpoint = f"{listings}/{response.json()['id']}"
+            gallery = client.get(endpoint, headers=buyer).json()
+            self.assertEqual(len(gallery["image_ids"]), 5)
+            self.assertEqual(gallery["image_id"], gallery["image_ids"][0])
+            image_urls = [f"{community}/images/{image_id}" for image_id in gallery["image_ids"]]
+            self.assertEqual([client.get(url, headers=buyer).content for url in image_urls], images)
+
+            self.assertEqual(client.put(f"{endpoint}/favorite", headers=buyer, json={"saved": True}).status_code, 204)
+            self.assertEqual(client.post(f"{endpoint}/archive", headers=seller).status_code, 204)
+            for url in image_urls:
+                self.assertEqual(client.get(url, headers=buyer).status_code, 200)
+                self.assertEqual(client.get(url, headers=stranger).status_code, 404)
+
+    def test_cabinet_gallery_and_public_comments(self):
+        with TemporaryDirectory() as directory, TestClient(create_app(Path(directory) / "db")) as client:
+            def register(username):
+                result = client.post("/api/v1/auth/register", json={"username": username, "password": "test"})
+                self.assertEqual(result.status_code, 201)
+                account = result.json()
+                return account["user"]["id"], {"Authorization": f"Bearer {account['token']}"}
+
+            owner, collector = register("collector")
+            visitor_id, visitor = register("visitor")
+            root = "/api/v1/community"
+            cabinet = f"{root}/cabinets/{owner}"
+            goods = f"{root}/goods"
+            contents = [b"\xff\xd8\xff" + bytes([index]) + b"\xff\xd9" for index in range(5)]
+            photos = [base64.b64encode(image).decode() for image in contents]
+            self.assertEqual(client.post(goods, headers=collector, json={"photos": photos * 2, "note": "收藏"})
+                             .status_code, 422)
+            created = client.post(goods, headers=collector, json={"photos": photos, "note": "收藏"})
+            self.assertEqual(created.status_code, 201, created.text)
+            detail_url = f"{goods}/{created.json()['id']}"
+            info = client.get(detail_url, headers=visitor).json()
+            ids = info["image_ids"]
+            self.assertEqual(len(ids), 5)
+            self.assertEqual(ids[0], info["image_id"])
+            self.assertEqual([client.get(f"{root}/images/{image}", headers=visitor).content for image in ids],
+                             contents)
+            self.assertEqual(client.get(cabinet, headers=visitor).json()["items"][0]["image_id"], ids[0])
+            self.assertEqual(client.put(detail_url, headers=collector, json={"note": "更新评语"}).status_code, 204)
+            self.assertEqual(client.get(detail_url, headers=visitor).json()["image_ids"], ids)
+            self.assertEqual(client.put(detail_url, headers=collector, json={"note": "换图", "photos": photos[:2]})
+                             .status_code, 204)
+            self.assertEqual(len(client.get(detail_url, headers=visitor).json()["image_ids"]), 2)
+            self.assertEqual(client.get(f"{root}/images/{ids[-1]}", headers=visitor).status_code, 404)
+
+            comment_url = f"{cabinet}/comments"
+            self.assertEqual(client.post(comment_url, json={"body": "好看"}).status_code, 401)
+            self.assertEqual(client.post(comment_url, headers=visitor, json={"body": " "}).status_code, 422)
+            self.assertEqual(client.post(comment_url, headers=visitor, json={"body": "好看的掌柜"}).status_code, 204)
+            comments = client.get(cabinet, headers=collector).json()["comments"]
+            self.assertEqual([(row["author_id"], row["body"]) for row in comments], [(visitor_id, "好看的掌柜")])
+            self.assertEqual(client.get(detail_url, headers=visitor).json()["comments"], [])
+            self.assertEqual(client.post(f"{root}/reports", headers=collector, json={
+                "kind": "cabinet_comment", "target_id": str(comments[0]["id"]), "reason": "测试举报",
+            }).status_code, 204)
+            self.assertEqual(client.put(f"{root}/blocks/{visitor_id}", headers=collector, json={"blocked": True})
+                             .status_code, 204)
+            self.assertEqual(client.get(cabinet, headers=collector).json()["comments"], [])
+            self.assertEqual(client.post(comment_url, headers=visitor, json={"body": "好看"}).status_code, 404)
+
+    def test_feed_separates_posts_and_deletion_cleans_up_owned_goods(self):
+        with TemporaryDirectory() as directory, TestClient(create_app(Path(directory) / "db")) as client:
+            def register(username):
+                response = client.post("/api/v1/auth/register", json={"username": username, "password": "test"})
+                self.assertEqual(response.status_code, 201)
+                account = response.json()
+                return account["user"]["id"], {"Authorization": f"Bearer {account['token']}"}
+
+            owner, author = register("author")
+            _, visitor = register("reader")
+            root = "/api/v1/community"
+            goods = f"{root}/goods"
+            feed = f"{root}/feed"
+            first = client.post(goods, headers=author, json={
+                "photos": [PHOTO, PHOTO], "title": "蓝色徽章", "note": "第一条", "tags": ["徽章"],
+            }).json()["id"]
+            second = client.post(goods, headers=author, json={
+                "photo": PHOTO, "title": "亚克力立牌", "note": "第二条", "tags": ["立牌"],
+            }).json()["id"]
+            posts = client.get(feed, headers=visitor).json()["goods"]
+            self.assertEqual({(row["id"], row["owner_id"]) for row in posts}, {(first, owner), (second, owner)})
+            self.assertEqual([row["id"] for row in client.get(feed, headers=visitor, params={"tag": "徽章"})
+                              .json()["goods"]], [first])
+            self.assertEqual([row["id"] for row in client.get(feed, headers=visitor, params={"q": "亚克力"})
+                              .json()["goods"]], [second])
+            cabinet = f"{root}/cabinets/{owner}"
+            self.assertEqual(client.put(f"{root}/cabinet", headers=author, json={
+                "name": "我的收藏", "cover_id": first, "pinned_id": first, "order": [first, second],
+            }).status_code, 200)
+            self.assertEqual(client.post(f"{goods}/{first}/comments", headers=visitor, json={"body": "喜欢徽章"})
+                             .status_code, 204)
+            detail = client.get(f"{goods}/{first}", headers=visitor).json()
+            self.assertEqual(detail["comments"][0]["body"], "喜欢徽章")
+            self.assertEqual(client.get(f"{goods}/{second}", headers=visitor).json()["comments"], [])
+
+            self.assertEqual(client.delete(f"{goods}/{first}", headers=visitor).status_code, 404)
+            self.assertEqual(client.delete(f"{goods}/{first}", headers=author).status_code, 204)
+            self.assertEqual(client.get(f"{goods}/{first}", headers=visitor).status_code, 404)
+            for image in detail["image_ids"]:
+                self.assertEqual(client.get(f"{root}/images/{image}", headers=visitor).status_code, 404)
+            remaining = client.get(cabinet, headers=author).json()
+            self.assertIsNone(remaining["pinned_id"])
+            self.assertEqual([row["id"] for row in remaining["items"]], [second])
+            self.assertEqual(remaining["cover_image"], remaining["items"][0]["image_id"])
+            self.assertEqual([row["id"] for row in client.get(feed, headers=visitor).json()["goods"]], [second])

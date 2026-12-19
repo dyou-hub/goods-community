@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS community_images (
     owner_id TEXT NOT NULL REFERENCES accounts(id),
     content BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS profile_avatars (
+    owner_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    image_id TEXT NOT NULL UNIQUE REFERENCES community_images(id)
+);
 CREATE TABLE IF NOT EXISTS goods (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL REFERENCES accounts(id),
@@ -33,12 +37,26 @@ CREATE TABLE IF NOT EXISTS goods (
     category TEXT NOT NULL,
     position INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS goods_photos (
+    goods_id TEXT NOT NULL REFERENCES goods(id),
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 4),
+    image_id TEXT NOT NULL REFERENCES community_images(id),
+    PRIMARY KEY (goods_id, position)
+);
+CREATE INDEX IF NOT EXISTS goods_photos_image ON goods_photos(image_id);
 CREATE TABLE IF NOT EXISTS goods_tags (
     goods_id TEXT NOT NULL REFERENCES goods(id),
     tag TEXT NOT NULL,
     tag_key TEXT NOT NULL,
     PRIMARY KEY (goods_id, tag_key)
 );
+CREATE TABLE IF NOT EXISTS cabinet_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL REFERENCES cabinets(owner_id),
+    author_id TEXT NOT NULL REFERENCES accounts(id),
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cabinet_comments_by_owner ON cabinet_comments(owner_id, id);
 CREATE TABLE IF NOT EXISTS goods_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     goods_id TEXT NOT NULL REFERENCES goods(id),
@@ -55,6 +73,13 @@ CREATE TABLE IF NOT EXISTS listings (
     archived INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS listing_photos (
+    listing_id TEXT NOT NULL REFERENCES listings(id),
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 4),
+    image_id TEXT NOT NULL REFERENCES community_images(id),
+    PRIMARY KEY (listing_id, position)
+);
+CREATE INDEX IF NOT EXISTS listing_photos_image ON listing_photos(image_id);
 CREATE TABLE IF NOT EXISTS listing_favorites (
     user_id TEXT NOT NULL REFERENCES accounts(id),
     listing_id TEXT NOT NULL REFERENCES listings(id),

@@ -45,10 +45,10 @@ class CommunityRepository(context: Context, baseUrl: String, host: String) {
         val previous = feeds[key]
         if (previous?.revision == revision) return previous.data
         val result = api.home(query, tag)
-        val cards = result.cabinets
-        val sameOrder = cards.size > 1 && cards.map { it.ownerId } ==
-            previous?.data?.cabinets?.map { it.ownerId }
-        val current = if (sameOrder) result.copy(cabinets = cards.drop(1) + cards.first()) else result
+        val cards = result.goods
+        val sameOrder = cards.size > 1 && cards.map { it.id } ==
+            previous?.data?.goods?.map { it.id }
+        val current = if (sameOrder) result.copy(goods = cards.drop(1) + cards.first()) else result
         feeds.remove(key)
         feeds[key] = CachedFeed(revision, current)
         if (feeds.size > 24) feeds.remove(feeds.keys.first())
@@ -59,6 +59,7 @@ class CommunityRepository(context: Context, baseUrl: String, host: String) {
     suspend fun addGoods(body: GoodsInput) = api.addGoods(body)
     suspend fun goods(item: String) = api.goods(item)
     suspend fun editGoods(item: String, body: GoodsInput) = check(api.editGoods(item, body))
+    suspend fun deleteGoods(item: String) = check(api.deleteGoods(item))
     suspend fun comment(item: String, body: String) = check(api.comment(item, MessageInput(body)))
     suspend fun listings(scope: String, query: String = "", campus: Boolean = false) =
         api.listings(scope, query, campus)
@@ -70,6 +71,7 @@ class CommunityRepository(context: Context, baseUrl: String, host: String) {
     suspend fun chat(peer: String) = api.chat(peer)
     suspend fun send(peer: String, body: String) = check(api.send(peer, MessageInput(body)))
     suspend fun settings() = api.settings()
+    suspend fun uploadAvatar(uri: Uri) = api.uploadAvatar(AvatarInput(photo(uri, avatar = true)))
     suspend fun school(school: String) = check(api.school(SchoolInput(school)))
     suspend fun block(peer: String, blocked: Boolean) = check(api.block(peer, BlockInput(blocked)))
     suspend fun report(kind: String, id: String, reason: String) =
@@ -79,23 +81,36 @@ class CommunityRepository(context: Context, baseUrl: String, host: String) {
         api.image(id).use { BitmapFactory.decodeStream(it.byteStream()) }
     }
 
-    suspend fun photo(uri: Uri): String = withContext(Dispatchers.IO) {
+    suspend fun preview(uri: Uri): Bitmap = withContext(Dispatchers.IO) {
+        decodePhoto(uri, 400)
+    }
+
+    private fun decodePhoto(uri: Uri, maxSize: Int): Bitmap {
         val source = ImageDecoder.createSource(app.contentResolver, uri)
-        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val width = info.size.width
             val height = info.size.height
-            val scale = (1400f / maxOf(width, height)).coerceAtMost(1f)
+            val scale = (maxSize.toFloat() / maxOf(width, height)).coerceAtMost(1f)
             decoder.setTargetSize((width * scale).roundToInt().coerceAtLeast(1),
                 (height * scale).roundToInt().coerceAtLeast(1))
         }
+    }
+
+    suspend fun photo(uri: Uri, avatar: Boolean = false): String = withContext(Dispatchers.IO) {
+        val bitmap = decodePhoto(uri, if (avatar) 512 else 1400)
+        val image = if (avatar) {
+            val edge = minOf(bitmap.width, bitmap.height)
+            Bitmap.createBitmap(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge)
+        } else bitmap
         try {
             val output = ByteArrayOutputStream()
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output) || output.size() > 2 * 1024 * 1024) {
+            if (!image.compress(Bitmap.CompressFormat.JPEG, 82, output) || output.size() > 2 * 1024 * 1024) {
                 throw IOException("Unable to encode photo")
             }
             Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
         } finally {
+            if (image !== bitmap) image.recycle()
             bitmap.recycle()
         }
     }

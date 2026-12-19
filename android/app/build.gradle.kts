@@ -23,8 +23,8 @@ android {
         applicationId = "community.goods.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 9
+        versionName = "0.1.8"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
     buildFeatures {

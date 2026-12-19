@@ -3,6 +3,7 @@ package community.goods.core.community
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -11,7 +12,7 @@ import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 internal interface CommunityApi {
-    @GET("community/home")
+    @GET("community/feed")
     suspend fun home(@Query("q") query: String, @Query("tag") tag: String): HomeFeed
 
     @GET("community/cabinets/{id}")
@@ -28,6 +29,9 @@ internal interface CommunityApi {
 
     @PUT("community/goods/{id}")
     suspend fun editGoods(@Path("id") item: String, @Body body: GoodsInput): Response<Unit>
+
+    @DELETE("community/goods/{id}")
+    suspend fun deleteGoods(@Path("id") item: String): Response<Unit>
 
     @POST("community/goods/{id}/comments")
     suspend fun comment(@Path("id") item: String, @Body body: MessageInput): Response<Unit>
@@ -64,6 +68,9 @@ internal interface CommunityApi {
 
     @GET("community/settings")
     suspend fun settings(): Settings
+
+    @PUT("community/settings/avatar")
+    suspend fun uploadAvatar(@Body body: AvatarInput): IdResult
 
     @PUT("community/settings/school")
     suspend fun school(@Body body: SchoolInput): Response<Unit>

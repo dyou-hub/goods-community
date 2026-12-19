@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import community.goods.core.community.CommunityRepository
@@ -85,14 +86,16 @@ internal fun ListingGrid(
 
 @Composable
 internal fun PublishListing(repository: CommunityRepository, open: (String) -> Unit) {
-    var image by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var images by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var title by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var price by rememberSaveable { mutableStateOf("") }
     var negotiable by rememberSaveable { mutableStateOf(false) }
     val action = actions()
     FormColumn {
-        PhotoPicker(image, !action.busy) { image = it }
+        CommunityPhotoPicker(repository, "商品图片", images.map(Uri::parse), !action.busy) { selected ->
+            images = ArrayList(selected.map(Uri::toString))
+        }
         Field("商品名称", title, { title = it })
         Field("商品信息", note, { note = it }, multi = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,15 +103,15 @@ internal fun PublishListing(repository: CommunityRepository, open: (String) -> U
             FilterChip(selected = negotiable, onClick = { negotiable = true }, label = { Text("私聊议价") })
         }
         if (!negotiable) Field("价格（元）", price, { price = it })
-        PrimaryAction("发布出售", action, image != null && title.isNotBlank() && note.isNotBlank()) {
-            val selected = image ?: return@PrimaryAction
+        PrimaryAction("发布出售", action, images.isNotEmpty() && title.isNotBlank() && note.isNotBlank()) {
+            val selected = images.map(Uri::parse)
             val amount = if (negotiable) null else runCatching {
                 BigDecimal(price.trim()).movePointRight(2).longValueExact()
             }.getOrNull()
             if (!negotiable && (amount == null || amount !in 1L..100_000_000L)) {
                 action.error("请输入有效价格，最多两位小数。")
             } else action.run {
-                open(repository.publish(ListingInput(repository.photo(selected), title.trim(), note.trim(), amount)).id)
+                open(repository.publish(ListingInput(selected.map { repository.photo(it) }, title.trim(), note.trim(), amount)).id)
             }
         }
     }
@@ -123,13 +126,16 @@ internal fun ListingScreen(
     val action = actions()
     RemoteContent(result, refresh) { item ->
         FormColumn {
-            CommunityPhoto(repository, item.imageId, item.title)
+            CommunityPhotoGallery(repository, item.imageIds.orEmpty().ifEmpty { listOf(item.imageId) }, item.title)
             Text(item.title, style = MaterialTheme.typography.headlineSmall)
             Text(priceLabel(item.priceCents), color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.titleLarge)
             if (item.archived != 0) Text("已下架", color = MaterialTheme.colorScheme.error)
             Text(item.note)
-            Text("卖家　" + item.seller + item.school.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CommunityAvatar(repository, item.avatarImage, item.seller + "的头像")
+                Text("卖家　" + item.seller + item.school.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty())
+            }
             if (item.sellerId == user) {
                 if (item.archived == 0) Button(onClick = { confirm = true }, enabled = !action.busy) { Text("下架商品") }
             } else {

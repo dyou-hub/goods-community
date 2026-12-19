@@ -47,7 +47,7 @@ internal fun ThreadsScreen(repository: CommunityRepository, revision: Int, refre
                 ListItem(
                     modifier = Modifier.clickable { open(Route.Chat(thread.peerId)) },
                     headlineContent = { Text(thread.username) },
-                    leadingContent = { Text(thread.username.take(1), color = MaterialTheme.colorScheme.primary) },
+                    leadingContent = { CommunityAvatar(repository, thread.avatarImage, thread.username + "的头像") },
                     supportingContent = { Text(thread.body, maxLines = 1) },
                     trailingContent = { Text(timeLabel(thread.createdAt), style = MaterialTheme.typography.labelSmall) },
                 )
@@ -79,7 +79,11 @@ internal fun ChatScreen(repository: CommunityRepository, peer: String, user: Str
             if (current.items.isNotEmpty()) list.scrollToItem(current.items.lastIndex)
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Text(current.username, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                CommunityAvatar(repository, current.avatarImage, current.username + "的头像")
+                Text(current.username, style = MaterialTheme.typography.titleLarge)
+            }
             LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(current.items, key = { it.id }) { item ->
                     val mine = item.senderId == user
@@ -105,10 +109,29 @@ internal fun ChatScreen(repository: CommunityRepository, peer: String, user: Str
 }
 
 @Composable
-internal fun AccountCenter(account: Account, open: Open) {
+internal fun AccountCenter(
+    account: Account, repository: CommunityRepository, avatar: String?, open: Open, updated: (String) -> Unit,
+) {
+    val action = actions()
     FormColumn {
-        Text(account.username, style = MaterialTheme.typography.headlineSmall)
-        Button(onClick = { open(Route.AddGoods) }) { Text("添加到掌柜") }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            CommunityAvatar(repository, avatar, "我的头像", 60.dp)
+            Text(account.username, style = MaterialTheme.typography.headlineSmall)
+        }
+        PhotoPicker(
+            selected = null, enabled = !action.busy,
+            label = when {
+                action.busy -> "正在上传…"
+                avatar == null -> "上传头像"
+                else -> "更换头像"
+            },
+        ) { uri ->
+            action.run("头像上传失败，请检查网络或换一张图片。") {
+                updated(repository.uploadAvatar(uri).id)
+            }
+        }
+        ActionError(action)
+        Button(onClick = { open(Route.AddGoods) }) { Text("发布谷子") }
         Button(onClick = { open(Route.Publish) }) { Text("发布出售") }
         HorizontalDivider()
         listOf(Route.Saved, Route.MyListings, Route.Settings).forEach { item ->
