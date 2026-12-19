@@ -1,0 +1,59 @@
+# Local coursework and operating system files
+/要求/
+.DS_Store
+._*
+Thumbs.db
+
+# Editor files and local project settings
+.idea/
+.vscode/
+*.iml
+local.properties
+
+# Android build outputs and caches
+.gradle/
+.kotlin/
+build/
+dist/
+*.apk
+*.aab
+*.apks
+/android/app/src/main/res/xml/network_security_config.xml
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Server runtime data, databases, and local account files
+/server/data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*-demo-accounts.json
+*.log
+
+# Local environment files, TLS material, and signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties

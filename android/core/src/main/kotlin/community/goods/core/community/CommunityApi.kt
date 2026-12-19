@@ -1,0 +1,76 @@
+package community.goods.core.community
+
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
+import retrofit2.http.Query
+import retrofit2.http.Streaming
+
+internal interface CommunityApi {
+    @GET("community/home")
+    suspend fun home(@Query("q") query: String, @Query("tag") tag: String): HomeFeed
+
+    @GET("community/cabinets/{id}")
+    suspend fun cabinet(@Path("id") owner: String): Cabinet
+
+    @PUT("community/cabinet")
+    suspend fun editCabinet(@Body body: CabinetEdit): Cabinet
+
+    @POST("community/goods")
+    suspend fun addGoods(@Body body: GoodsInput): IdResult
+
+    @GET("community/goods/{id}")
+    suspend fun goods(@Path("id") item: String): Goods
+
+    @PUT("community/goods/{id}")
+    suspend fun editGoods(@Path("id") item: String, @Body body: GoodsInput): Response<Unit>
+
+    @POST("community/goods/{id}/comments")
+    suspend fun comment(@Path("id") item: String, @Body body: MessageInput): Response<Unit>
+
+    @Streaming
+    @GET("community/images/{id}")
+    suspend fun image(@Path("id") id: String): ResponseBody
+
+    @GET("community/listings")
+    suspend fun listings(
+        @Query("scope") scope: String, @Query("q") query: String, @Query("campus") campus: Boolean,
+    ): List<Listing>
+
+    @POST("community/listings")
+    suspend fun publish(@Body body: ListingInput): IdResult
+
+    @GET("community/listings/{id}")
+    suspend fun listing(@Path("id") item: String): Listing
+
+    @PUT("community/listings/{id}/favorite")
+    suspend fun favorite(@Path("id") item: String, @Body body: FavoriteInput): Response<Unit>
+
+    @POST("community/listings/{id}/archive")
+    suspend fun archive(@Path("id") item: String): Response<Unit>
+
+    @GET("community/threads")
+    suspend fun threads(): List<ThreadSummary>
+
+    @GET("community/threads/{id}")
+    suspend fun chat(@Path("id") peer: String): Chat
+
+    @POST("community/threads/{id}")
+    suspend fun send(@Path("id") peer: String, @Body body: MessageInput): Response<Unit>
+
+    @GET("community/settings")
+    suspend fun settings(): Settings
+
+    @PUT("community/settings/school")
+    suspend fun school(@Body body: SchoolInput): Response<Unit>
+
+    @PUT("community/blocks/{id}")
+    suspend fun block(@Path("id") peer: String, @Body body: BlockInput): Response<Unit>
+
+    @POST("community/reports")
+    suspend fun report(@Body body: ReportInput): Response<Unit>
+}

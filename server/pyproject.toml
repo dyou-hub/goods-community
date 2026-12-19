@@ -1,0 +1,15 @@
+[project]
+name = "goods-api"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "argon2-cffi>=21.3,<26"]
+
+[project.optional-dependencies]
+test = ["httpx>=0.28,<1"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

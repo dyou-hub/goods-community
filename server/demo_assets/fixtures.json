@@ -1,0 +1,242 @@
+[
+  {
+    "key": "moon",
+    "username": "moon_island",
+    "cabinet": "月岛收藏室",
+    "caption": "喜欢海蓝和星星，把夜航系列放在了窗边。",
+    "school": "",
+    "theme": "blue",
+    "tags": [
+      "蓝色系",
+      "亚克力",
+      "徽章",
+      "夜航"
+    ],
+    "items": [
+      {
+        "photo": "night-navigator",
+        "title": "夜航员亚克力立牌",
+        "note": "立牌边缘透光时像蓝色玻璃。摆在窗边，两层底座都看得清。",
+        "work": "星海航线",
+        "character": "夜航员",
+        "category": "立牌",
+        "tags": [
+          "蓝色系",
+          "亚克力"
+        ],
+        "sale": {
+          "note": "拆封拍照，底座和原包装齐全。",
+          "price_cents": 3500
+        }
+      },
+      {
+        "photo": "whale-pin",
+        "title": "月下蓝鲸徽章",
+        "note": "鲸背的金线和盘子上的釉面很搭，拿在手里比照片更亮。",
+        "work": "星海航线",
+        "character": "月鲸",
+        "category": "徽章",
+        "tags": [
+          "蓝色系",
+          "徽章"
+        ],
+        "sale": {
+          "note": "收藏夹里有重复的一枚，可私聊看背面。",
+          "price_cents": 1800
+        }
+      },
+      {
+        "photo": "lighthouse-board",
+        "title": "夜航灯塔色纸",
+        "note": "冲着灯塔买的，金色边框在暖光下很明显。",
+        "work": "星海航线",
+        "character": "",
+        "category": "色纸",
+        "tags": [
+          "蓝色系",
+          "色纸"
+        ]
+      }
+    ]
+  },
+  {
+    "key": "flower",
+    "username": "xiaokui",
+    "cabinet": "小葵的春日谷柜",
+    "caption": "把花瓣和浅粉色收进一个小小的春天。",
+    "school": "",
+    "theme": "purple",
+    "tags": [
+      "樱花",
+      "徽章",
+      "手办",
+      "透卡"
+    ],
+    "items": [
+      {
+        "photo": "sakura-button",
+        "title": "早樱笑脸吧唧",
+        "note": "这张笑脸是我最喜欢的一张表情，粉色边缘很柔和。",
+        "work": "春日邮局",
+        "character": "樱奈",
+        "category": "徽章",
+        "tags": [
+          "樱花",
+          "徽章"
+        ],
+        "sale": {
+          "note": "仅拆袋拍照，收到后一直放在保护套里。",
+          "price_cents": 2200
+        }
+      },
+      {
+        "photo": "spring-figure",
+        "title": "春日旅人小手办",
+        "note": "帽檐和小背包很可爱，底座上还有两朵小花。",
+        "work": "春日邮局",
+        "character": "樱奈",
+        "category": "手办",
+        "tags": [
+          "樱花",
+          "手办"
+        ]
+      },
+      {
+        "photo": "petal-card",
+        "title": "樱吹雪透卡",
+        "note": "可以拿它挡一下阳光，花瓣在窗边特别清楚。",
+        "work": "春日邮局",
+        "character": "",
+        "category": "透卡",
+        "tags": [
+          "樱花",
+          "透卡"
+        ],
+        "sale": {
+          "note": "送保护套，和同系列的其他卡可以一起看。",
+          "price_cents": null
+        }
+      }
+    ]
+  },
+  {
+    "key": "tea",
+    "username": "late_tea",
+    "cabinet": "晚茶的窗边收藏",
+    "caption": "喜欢淡紫色，也收一些茶杯和小纸片。",
+    "school": "",
+    "theme": "purple",
+    "tags": [
+      "淡紫色",
+      "亚克力",
+      "色纸",
+      "透卡"
+    ],
+    "items": [
+      {
+        "photo": "tea-stand",
+        "title": "薰衣草茶室立牌",
+        "note": "托盘上的小茶壶做得很细，想给它也配一组迷你茶具。",
+        "work": "薰衣草茶室",
+        "character": "莉洛",
+        "category": "立牌",
+        "tags": [
+          "淡紫色",
+          "亚克力"
+        ],
+        "sale": {
+          "note": "立牌和底座齐全，底座边缘有轻微使用痕迹。",
+          "price_cents": 4200
+        }
+      },
+      {
+        "photo": "wisteria-board",
+        "title": "紫藤午后色纸",
+        "note": "逆光下画面的紫色很舒服，适合放在浅色的木架上。",
+        "work": "薰衣草茶室",
+        "character": "莉洛",
+        "category": "色纸",
+        "tags": [
+          "淡紫色",
+          "色纸"
+        ],
+        "sale": {
+          "note": "一直袋装保存，边角完整。",
+          "price_cents": 2800
+        }
+      },
+      {
+        "photo": "teacup-card",
+        "title": "星茶杯透明收藏卡",
+        "note": "茶杯上的星星是透明的，配深色纸当背景更显眼。",
+        "work": "薰衣草茶室",
+        "character": "",
+        "category": "透卡",
+        "tags": [
+          "淡紫色",
+          "透卡"
+        ]
+      }
+    ]
+  },
+  {
+    "key": "forest",
+    "username": "xiaosen",
+    "cabinet": "森的旅行收藏册",
+    "caption": "给包上挂的小东西，和一排森林系列。",
+    "school": "",
+    "theme": "blue",
+    "tags": [
+      "森林",
+      "手办",
+      "挂件",
+      "徽章"
+    ],
+    "items": [
+      {
+        "photo": "woodland-figure",
+        "title": "森林向导小手办",
+        "note": "地图、斗篷和蘑菇底座是一套，摆一起像一个露营场景。",
+        "work": "森林慢游记",
+        "character": "小向导",
+        "category": "手办",
+        "tags": [
+          "森林",
+          "手办"
+        ]
+      },
+      {
+        "photo": "leaf-charm",
+        "title": "四叶森野挂件",
+        "note": "挂扣挺轻，实际配军绿色帆布包很自然。",
+        "work": "森林慢游记",
+        "character": "叶芽",
+        "category": "挂件",
+        "tags": [
+          "森林",
+          "挂件"
+        ],
+        "sale": {
+          "note": "开封挂拍一次。金属扣是完好的。",
+          "price_cents": null
+        }
+      },
+      {
+        "photo": "acorn-pin",
+        "title": "橡子珐琅徽章",
+        "note": "尺寸小，正好能放到收藏板最窄的一格。",
+        "work": "森林慢游记",
+        "character": "",
+        "category": "徽章",
+        "tags": [
+          "森林",
+          "徽章"
+        ],
+        "sale": {
+          "note": "背扣和原卡纸都在，适合别在帆布包上。",
+          "price_cents": 1600
+        }
+      }
+    ]
+  }
+]

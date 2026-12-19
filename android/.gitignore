@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+dist/
+app/src/main/res/raw/lan_cert.pem
+app/src/main/res/xml/network_security_config.xml
