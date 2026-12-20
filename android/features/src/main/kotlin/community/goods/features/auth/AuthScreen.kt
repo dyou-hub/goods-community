@@ -23,6 +23,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +56,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import community.goods.core.domain.Account
 import community.goods.core.domain.AuthRepository
+import community.goods.core.domain.RememberedLogin
 
 @Composable
 fun AuthRoute(
@@ -74,7 +80,10 @@ fun AuthRoute(
                     .padding(horizontal = 24.dp, vertical = 40.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                CredentialsScreen(state, model::changeMode, model::clearError, model::submit, model::editServer)
+                val recent = remember(state.serverIp, state.registering) {
+                    if (state.registering) null else model.rememberedLogin()
+                }
+                CredentialsScreen(state, recent, model::changeMode, model::clearError, model::submit, model::editServer)
             }
         }
     }
@@ -83,16 +92,20 @@ fun AuthRoute(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CredentialsScreen(
     state: AuthState,
+    recent: RememberedLogin?,
     changeMode: () -> Unit,
     clearError: () -> Unit,
     submit: (String, String) -> Unit,
     editServer: () -> Unit,
 ) {
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember(state.registering) { mutableStateOf("") }
+    var username by rememberSaveable(state.serverIp, state.registering) { mutableStateOf(recent?.username.orEmpty()) }
+    var password by remember(state.serverIp, state.registering) { mutableStateOf(recent?.password.orEmpty()) }
+    var showHistory by remember(state.serverIp, state.registering) { mutableStateOf(false) }
+    val history = recent?.usernames.orEmpty()
     val focus = LocalFocusManager.current
     val action = if (state.registering) "注册账号" else "登录"
     val send = {
@@ -111,16 +124,43 @@ private fun CredentialsScreen(
         ) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(action, style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it; clearError() },
-                    label = { Text("用户名") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    enabled = !state.busy,
-                    isError = state.error?.contains("已被使用") == true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                )
+                ExposedDropdownMenuBox(
+                    expanded = showHistory,
+                    onExpandedChange = { showHistory = it && history.isNotEmpty() && !state.busy },
+                ) {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = {
+                            if (it != username && password == recent?.password) password = ""
+                            username = it
+                            showHistory = false
+                            clearError()
+                        },
+                        label = { Text("用户名") },
+                        modifier = Modifier.fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = history.isNotEmpty()),
+                        trailingIcon = if (history.isEmpty()) null else {
+                            { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showHistory) }
+                        },
+                        singleLine = true,
+                        enabled = !state.busy,
+                        isError = state.error?.contains("已被使用") == true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    )
+                    ExposedDropdownMenu(expanded = showHistory, onDismissRequest = { showHistory = false }) {
+                        history.forEach { name ->
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                onClick = {
+                                    username = name
+                                    password = recent?.takeIf { it.username == name }?.password.orEmpty()
+                                    showHistory = false
+                                    clearError()
+                                },
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; clearError() },

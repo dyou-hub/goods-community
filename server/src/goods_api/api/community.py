@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from goods_api.repositories.accounts import Account
 from goods_api.repositories.community import Community
+from goods_api.repositories.inbox import Inbox
 from goods_api.services.auth import Auth, InvalidCredentials
 from goods_api.services.community import CommunityRules
 
@@ -24,6 +25,10 @@ class CabinetInput(BaseModel):
     cover_id: str | None = None
     pinned_id: str | None = None
     order: list[str] | None = None
+
+
+class GoodsInputPhoto(BaseModel):
+    photo: Photo
 
 
 class PhotoFields(BaseModel):
@@ -61,8 +66,20 @@ class TextInput(BaseModel):
     body: Note
 
 
+class ReadInput(BaseModel):
+    through: int = Field(ge=1, le=2**63 - 1)
+
+
+class FriendResponse(BaseModel):
+    accepted: bool
+
+
 class FavoriteInput(BaseModel):
     saved: bool
+
+
+class LikeInput(BaseModel):
+    liked: bool
 
 
 class BlockInput(BaseModel):
@@ -71,6 +88,15 @@ class BlockInput(BaseModel):
 
 class AvatarInput(BaseModel):
     photo: Annotated[str, StringConstraints(max_length=1_398_104)]
+
+
+class DisplayNameInput(BaseModel):
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class PasswordInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)
 
 
 class SchoolInput(BaseModel):
@@ -85,6 +111,7 @@ class ReportInput(BaseModel):
 
 def community_routes(store: Community, auth: Auth) -> APIRouter:
     router = APIRouter(prefix="/community")
+    inbox = Inbox(store)
     bearer = HTTPBearer(auto_error=False)
 
     def viewer(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Account:
@@ -104,19 +131,26 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
                 "matching_tags": store.tags(user.id, q.strip()) if q.strip() else []}
 
     @router.get("/feed")
-    def feed(user: Active, q: str = Query("", max_length=100), tag: str = Query("", max_length=40)):
+    def feed(user: Active, q: str = Query("", max_length=100), tag: str = Query("", max_length=40),
+             sort: Literal["latest", "popular"] = "latest"):
         query = q.strip()
-        return {"goods": store.goods_feed(user.id, query, tag.strip()),
+        return {"sort": sort, "goods": store.goods_feed(user.id, query, tag.strip(), sort),
                 "tags": store.goods_tags(user.id, ""),
                 "matching_tags": store.goods_tags(user.id, query) if query else []}
 
     @router.get("/cabinets/{owner}")
     def cabinet(owner: str, user: Active):
-        return store.cabinet(user.id, owner)
+        cabinet = store.cabinet(user.id, owner)
+        cabinet["friendship"] = inbox.friendship(user.id, owner)
+        return cabinet
 
     @router.post("/cabinets/{owner}/comments", status_code=204)
     def comment_on_cabinet(owner: str, body: TextInput, user: Active):
         store.comment_on_cabinet(user.id, owner, body.body)
+
+    @router.put("/cabinet/cover", status_code=204)
+    def save_cover(body: GoodsInputPhoto, user: Active):
+        store.set_cabinet_cover(user.id, CommunityRules.photo(body.photo))
 
     @router.put("/cabinet")
     def save_cabinet(body: CabinetInput, user: Active):
@@ -142,6 +176,10 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
     @router.delete("/goods/{item}", status_code=204)
     def delete_goods(item: str, user: Active):
         store.delete_goods(user.id, item)
+
+    @router.put("/goods/{item}/like", status_code=204)
+    def like_goods(item: str, body: LikeInput, user: Active):
+        store.like_goods(user.id, item, body.liked)
 
     @router.post("/goods/{item}/comments", status_code=204)
     def comment(item: str, body: TextInput, user: Active):
@@ -175,6 +213,30 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
     def archive(item: str, user: Active):
         store.archive(user.id, item)
 
+    @router.get("/inbox")
+    def inbox_summary(user: Active):
+        return inbox.summary(user.id)
+
+    @router.get("/people")
+    def people(user: Active, q: str = Query("", max_length=100)):
+        return inbox.search_people(user.id, q)
+
+    @router.put("/friends/{peer}/request", status_code=204)
+    def request_friend(peer: str, user: Active):
+        inbox.request_friend(user.id, peer)
+
+    @router.put("/friends/{peer}/response", status_code=204)
+    def respond_to_friend(peer: str, body: FriendResponse, user: Active):
+        inbox.respond(user.id, peer, body.accepted)
+
+    @router.put("/threads/{peer}/read", status_code=204)
+    def read_thread(peer: str, body: ReadInput, user: Active):
+        inbox.read_chat(user.id, peer, body.through)
+
+    @router.put("/goods/{item}/comments/read", status_code=204)
+    def read_goods_comments(item: str, body: ReadInput, user: Active):
+        inbox.read_goods(user.id, item, body.through)
+
     @router.get("/threads")
     def threads(user: Active):
         return store.threads(user.id)
@@ -194,6 +256,17 @@ def community_routes(store: Community, auth: Auth) -> APIRouter:
     @router.put("/settings/avatar")
     def set_avatar(body: AvatarInput, user: Active):
         return {"id": store.set_avatar(user.id, CommunityRules.photo(body.photo))}
+
+    @router.put("/settings/name", status_code=204)
+    def set_name(body: DisplayNameInput, user: Active):
+        store.set_display_name(user.id, body.display_name)
+
+    @router.put("/settings/password", status_code=204)
+    def change_password(body: PasswordInput, user: Active):
+        try:
+            auth.change_password(user, body.current_password, body.new_password)
+        except InvalidCredentials as error:
+            raise HTTPException(status_code=400, detail="INCORRECT_PASSWORD") from error
 
     @router.put("/settings/school", status_code=204)
     def set_school(body: SchoolInput, user: Active):

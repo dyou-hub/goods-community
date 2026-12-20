@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS community_images (
     owner_id TEXT NOT NULL REFERENCES accounts(id),
     content BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cabinet_covers (
+    owner_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    image_id TEXT NOT NULL REFERENCES community_images(id)
+);
+CREATE TABLE IF NOT EXISTS profile_names (
+    owner_id TEXT PRIMARY KEY REFERENCES accounts(id),
+    display_name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS profile_avatars (
     owner_id TEXT PRIMARY KEY REFERENCES accounts(id),
     image_id TEXT NOT NULL UNIQUE REFERENCES community_images(id)
@@ -44,6 +52,11 @@ CREATE TABLE IF NOT EXISTS goods_photos (
     PRIMARY KEY (goods_id, position)
 );
 CREATE INDEX IF NOT EXISTS goods_photos_image ON goods_photos(image_id);
+CREATE TABLE IF NOT EXISTS goods_likes (
+    goods_id TEXT NOT NULL REFERENCES goods(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES accounts(id),
+    PRIMARY KEY (goods_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS goods_tags (
     goods_id TEXT NOT NULL REFERENCES goods(id),
     tag TEXT NOT NULL,
@@ -93,6 +106,26 @@ CREATE TABLE IF NOT EXISTS private_messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS message_pair ON private_messages(sender_id, recipient_id, id);
+CREATE TABLE IF NOT EXISTS chat_reads (
+    reader_id TEXT NOT NULL REFERENCES accounts(id),
+    peer_id TEXT NOT NULL REFERENCES accounts(id),
+    last_id INTEGER NOT NULL,
+    PRIMARY KEY (reader_id, peer_id)
+);
+CREATE INDEX IF NOT EXISTS private_messages_recipient ON private_messages(recipient_id, sender_id, id);
+CREATE TABLE IF NOT EXISTS goods_comment_reads (
+    goods_id TEXT PRIMARY KEY REFERENCES goods(id) ON DELETE CASCADE,
+    last_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS friendships (
+    first_id TEXT NOT NULL REFERENCES accounts(id),
+    second_id TEXT NOT NULL REFERENCES accounts(id),
+    requester_id TEXT NOT NULL REFERENCES accounts(id),
+    accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1)),
+    PRIMARY KEY (first_id, second_id),
+    CHECK (first_id < second_id AND requester_id IN (first_id, second_id))
+);
+CREATE INDEX IF NOT EXISTS friendships_second ON friendships(second_id, first_id);
 CREATE INDEX IF NOT EXISTS goods_by_owner ON goods(owner_id, position);
 CREATE INDEX IF NOT EXISTS comments_by_goods ON goods_comments(goods_id, id);
 CREATE TABLE IF NOT EXISTS user_blocks (

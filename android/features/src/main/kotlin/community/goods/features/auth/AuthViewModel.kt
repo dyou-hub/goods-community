@@ -90,6 +90,8 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         }
     }
 
+    fun rememberedLogin() = repository.rememberedLogin()
+
     fun logout() {
         runRequest {
             repository.logout()

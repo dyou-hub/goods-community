@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -141,12 +142,29 @@ private fun communityBitmap(repository: CommunityRepository, image: String?): St
             }
         }
     }
+internal data class ProfileNavigation(val viewer: String, val open: Open)
+internal val LocalProfileNavigation = staticCompositionLocalOf<ProfileNavigation?> { null }
+
 @Composable
-internal fun CommunityAvatar(repository: CommunityRepository, image: String?, label: String, diameter: Dp = 36.dp) {
+internal fun ProfileAvatar(
+    repository: CommunityRepository, owner: String, image: String?, name: String, diameter: Dp = 36.dp,
+) {
+    val navigation = LocalProfileNavigation.current
+    val modifier = if (navigation != null && owner != navigation.viewer) {
+        Modifier.clickable(onClickLabel = "打开收藏主页") { navigation.open(Route.PublicCabinet(owner)) }
+    } else Modifier
+    CommunityAvatar(repository, image, name + "的头像", diameter, modifier)
+}
+
+@Composable
+internal fun CommunityAvatar(
+    repository: CommunityRepository, image: String?, label: String, diameter: Dp = 36.dp,
+    modifier: Modifier = Modifier,
+) {
     val bitmap by communityBitmap(repository, image)
     val background = MaterialTheme.colorScheme.primaryContainer
     val foreground = MaterialTheme.colorScheme.onPrimaryContainer
-    Box(Modifier.size(diameter).clip(CircleShape).background(background)) {
+    Box(modifier.size(diameter).clip(CircleShape).background(background)) {
         val photo = bitmap
         if (photo != null) {
             Image(photo.asImageBitmap(), label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -162,9 +180,12 @@ internal fun CommunityAvatar(repository: CommunityRepository, image: String?, la
 }
 
 @Composable
-internal fun CommunityPhoto(repository: CommunityRepository, image: String?, label: String, ratio: Float = 1.33f) {
+internal fun CommunityPhoto(
+    repository: CommunityRepository, image: String?, label: String, ratio: Float = 1.33f,
+    modifier: Modifier = Modifier,
+) {
     val bitmap by communityBitmap(repository, image)
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant),
+    Box(modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center) {
         val photo = bitmap
         if (photo != null) {

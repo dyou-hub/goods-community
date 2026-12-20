@@ -34,13 +34,14 @@ def one(connection, sql, **args):
 GALLERY = """
     SELECT c.owner_id, c.name, a.username, COALESCE(d.caption, '') caption,
            COALESCE(d.theme, 'blue') theme, d.pinned_id, av.image_id avatar_image,
-           COALESCE(cover.image_id, (
+           COALESCE(custom.image_id, cover.image_id, (
                SELECT image_id FROM goods fallback WHERE fallback.owner_id=c.owner_id
-               ORDER BY position, id LIMIT 1
+               ORDER BY fallback.rowid DESC LIMIT 1
            )) cover_image
     FROM cabinets c JOIN accounts a ON a.id=c.owner_id
     LEFT JOIN cabinet_details d ON d.owner_id=c.owner_id
     LEFT JOIN profile_avatars av ON av.owner_id=c.owner_id
+    LEFT JOIN cabinet_covers custom ON custom.owner_id=c.owner_id
     LEFT JOIN goods cover ON cover.id=d.cover_id AND cover.owner_id=c.owner_id
 """
 
@@ -59,10 +60,11 @@ class Community:
     def __init__(self, database: Database):
         self.db = database
 
-    def goods_feed(self, viewer, query, tag):
+    def goods_feed(self, viewer, query, tag, sort):
         with self.db.connect() as c:
             return as_rows(c, f"""
-                SELECT g.id,g.owner_id,g.title,g.note,g.image_id,a.username,av.image_id avatar_image
+                SELECT g.id,g.owner_id,g.title,g.note,g.image_id,a.username,av.image_id avatar_image,
+                       (SELECT COUNT(*) FROM goods_likes l WHERE l.goods_id=g.id) like_count
                 FROM goods g JOIN accounts a ON a.id=g.owner_id
                 LEFT JOIN profile_avatars av ON av.owner_id=g.owner_id
                 WHERE {VISIBLE.format(owner="g.owner_id")}
@@ -74,8 +76,8 @@ class Community:
                        OR instr(lower(a.username),:query)>0 OR EXISTS (
                            SELECT 1 FROM goods_tags t WHERE t.goods_id=g.id AND instr(t.tag_key,:query)>0
                        ))
-                ORDER BY random()
-            """, viewer=viewer, query=query.casefold(), tag=tag.casefold())
+                ORDER BY CASE WHEN :sort='popular' THEN like_count END DESC, g.rowid DESC
+            """, viewer=viewer, query=query.casefold(), tag=tag.casefold(), sort=sort)
 
     def goods_tags(self, viewer, query):
         with self.db.connect() as c:
@@ -154,6 +156,11 @@ class Community:
                 ON CONFLICT(owner_id) DO UPDATE SET caption=excluded.caption, theme=excluded.theme,
                     cover_id=excluded.cover_id, pinned_id=excluded.pinned_id
             """, (owner, caption, theme, cover, pinned))
+            if cover:
+                custom = c.execute("SELECT image_id FROM cabinet_covers WHERE owner_id=?", (owner,)).fetchone()
+                if custom:
+                    c.execute("DELETE FROM cabinet_covers WHERE owner_id=?", (owner,))
+                    c.execute("DELETE FROM community_images WHERE id=?", (custom["image_id"],))
             c.execute("DELETE FROM cabinet_tags WHERE owner_id=?", (owner,))
             c.executemany("INSERT INTO cabinet_tags VALUES (?, ?, ?)",
                           [(owner, label, normalized) for normalized, label in tags.items()])
@@ -240,6 +247,10 @@ class Community:
     def goods(self, viewer, item):
         with self.db.connect() as c:
             result = self._goods(c, viewer, item)
+            result.update(one(c, """
+                SELECT COUNT(*) like_count, COALESCE(MAX(user_id=:viewer),0) liked
+                FROM goods_likes WHERE goods_id=:item
+            """, item=item, viewer=viewer))
             result["image_ids"] = [result["image_id"], *self._goods_gallery(c, item)]
             result["tags"] = [row["tag"] for row in as_rows(
                 c, "SELECT tag FROM goods_tags WHERE goods_id=:item ORDER BY rowid", item=item
@@ -252,6 +263,15 @@ class Community:
                 ORDER BY m.id
             """, viewer=viewer, item=item)
             return result
+
+    def like_goods(self, viewer, item, liked):
+        with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            self._goods(c, viewer, item)
+            if liked:
+                c.execute("INSERT OR IGNORE INTO goods_likes VALUES (?,?)", (item, viewer))
+            else:
+                c.execute("DELETE FROM goods_likes WHERE goods_id=? AND user_id=?", (item, viewer))
 
     def comment(self, viewer, item, body):
         with self.db.connect() as c:
@@ -266,6 +286,7 @@ class Community:
                 SELECT i.content FROM community_images i
                 WHERE i.id=:image AND {VISIBLE.format(owner="i.owner_id")} AND (
                     EXISTS (SELECT 1 FROM profile_avatars av WHERE av.image_id=i.id)
+                    OR EXISTS (SELECT 1 FROM cabinet_covers cc WHERE cc.image_id=i.id)
                     OR EXISTS (SELECT 1 FROM goods g WHERE g.image_id=i.id)
                     OR EXISTS (SELECT 1 FROM goods_photos p WHERE p.image_id=i.id)
                     OR EXISTS (SELECT 1 FROM listings l WHERE (
@@ -351,9 +372,13 @@ class Community:
                     SELECT max(id) latest, CASE WHEN sender_id=:viewer THEN recipient_id ELSE sender_id END peer_id
                     FROM private_messages WHERE sender_id=:viewer OR recipient_id=:viewer GROUP BY peer_id
                 )
-                SELECT a.id peer_id,a.username,m.body,m.created_at,av.image_id avatar_image
+                SELECT a.id peer_id,a.username,m.body,m.created_at,av.image_id avatar_image,
+                       (SELECT COUNT(*) FROM private_messages incoming
+                        WHERE incoming.sender_id=a.id AND incoming.recipient_id=:viewer
+                          AND incoming.id>COALESCE(r.last_id,0)) unread
                 FROM peers p JOIN accounts a ON a.id=p.peer_id
                 JOIN private_messages m ON m.id=p.latest
+                LEFT JOIN chat_reads r ON r.reader_id=:viewer AND r.peer_id=p.peer_id
                 LEFT JOIN profile_avatars av ON av.owner_id=a.id WHERE {VISIBLE.format(owner="a.id")}
                 ORDER BY m.id DESC
             """, viewer=viewer)
@@ -397,8 +422,21 @@ class Community:
                 WHERE b.user_id=:viewer ORDER BY a.username
             """, viewer=viewer)
             avatar = c.execute("SELECT image_id FROM profile_avatars WHERE owner_id=?", (viewer,)).fetchone()
-            return {"school": profile["school"] if profile else "", "blocked": blocked,
+            name = c.execute("SELECT display_name FROM profile_names WHERE owner_id=?", (viewer,)).fetchone()
+            return {"display_name": name["display_name"] if name else None, "school": profile["school"] if profile else "", "blocked": blocked,
                     "avatar_image": avatar["image_id"] if avatar else None}
+
+    def set_cabinet_cover(self, owner, photo):
+        with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            previous = c.execute("SELECT image_id FROM cabinet_covers WHERE owner_id=?", (owner,)).fetchone()
+            image = self._add_image(c, owner, photo)
+            c.execute("""
+                INSERT INTO cabinet_covers VALUES (?,?)
+                ON CONFLICT(owner_id) DO UPDATE SET image_id=excluded.image_id
+            """, (owner, image))
+            if previous:
+                c.execute("DELETE FROM community_images WHERE id=?", (previous["image_id"],))
 
     def set_avatar(self, viewer, photo):
         with self.db.connect() as c:
@@ -412,6 +450,13 @@ class Community:
             if previous:
                 c.execute("DELETE FROM community_images WHERE id=?", (previous["image_id"],))
             return image
+
+    def set_display_name(self, viewer, name):
+        with self.db.connect() as c:
+            c.execute("""
+                INSERT INTO profile_names VALUES (?,?)
+                ON CONFLICT(owner_id) DO UPDATE SET display_name=excluded.display_name
+            """, (viewer, name))
 
     def set_school(self, viewer, school):
         with self.db.connect() as c:
@@ -427,6 +472,7 @@ class Community:
             one(c, "SELECT id FROM accounts WHERE id=:peer", peer=peer)
             if blocked:
                 c.execute("INSERT OR IGNORE INTO user_blocks VALUES (?,?)", (viewer, peer))
+                c.execute("DELETE FROM friendships WHERE first_id=? AND second_id=?", tuple(sorted((viewer, peer))))
             else:
                 c.execute("DELETE FROM user_blocks WHERE user_id=? AND peer_id=?", (viewer, peer))
 

@@ -1,6 +1,15 @@
 package community.goods.features.community
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,7 +17,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -16,6 +32,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,17 +56,20 @@ import community.goods.core.community.Cabinet
 import community.goods.core.community.CabinetEdit
 import community.goods.core.community.CommunityRepository
 import community.goods.core.community.Goods
+import community.goods.core.community.HomeFeed
 import community.goods.core.community.GoodsInput
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun HomeScreen(
-    repository: CommunityRepository, revision: Int, refresh: () -> Unit,
-    query: String, search: (String) -> Unit, tag: String, select: (String) -> Unit, open: Open,
+    repository: CommunityRepository, feed: Remote<HomeFeed>, retry: () -> Unit,
+    query: String, search: (String) -> Unit, tag: String, select: (String) -> Unit,
+    sort: String, selectSort: (String) -> Unit, open: Open,
 ) {
-    val feed by load(repository, revision, query, tag) {
-        if (query.isNotBlank()) delay(250)
-        repository.home(query, tag, revision)
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    fun chooseSort(value: String) {
+        gridState.requestScrollToItem(0)
+        selectSort(value)
     }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -58,33 +83,64 @@ internal fun HomeScreen(
                         label = { Text(item.name) })
                 }
             }
-            TextButton(onClick = refresh) { Text("刷新") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("谷子动态", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(sort == "latest", { chooseSort("latest") }, { Text("最新动态") })
+                    FilterChip(sort == "popular", { chooseSort("popular") }, { Text("热度最高") })
+                }
+            }
         }
-        RemoteContent(feed, refresh) { content ->
-            if (content.goods.isEmpty()) {
-                EmptyState(if (query.isBlank() && tag.isBlank()) "还没有公开的谷子" else "还没有匹配的谷子")
-            } else LazyVerticalGrid(
-                columns = GridCells.Fixed(2), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(content.goods, key = { it.id }) { item ->
-                    Card(onClick = { open(Route.Goods(item.id)) }) {
-                        CommunityPhoto(repository, item.imageId, item.title.ifBlank { "谷子图片" })
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (item.title.isNotBlank()) Text(item.title,
-                                style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(item.note, style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                CommunityAvatar(repository, item.avatarImage, item.username + "的头像", 24.dp)
-                                Text(item.username, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            RemoteContent(feed, retry) { content ->
+                val posts = remember(content, sort) {
+                    if (sort == "popular" && content.sort != sort) content.goods.sortedByDescending { it.likeCount }
+                    else content.goods
+                }
+                if (posts.isEmpty()) {
+                    EmptyState(if (query.isBlank() && tag.isBlank()) "还没有公开的谷子" else "还没有匹配的谷子")
+                } else LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 80.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(posts, key = { it.id }) { item ->
+                        Card(
+                            onClick = { open(Route.Goods(item.id)) },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        ) {
+                            CommunityPhoto(repository, item.imageId, item.title.ifBlank { "谷子图片" }, ratio = 1.05f)
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (item.title.isNotBlank()) Text(item.title,
+                                    style = MaterialTheme.typography.titleSmall, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
+                                Text(item.note, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    ProfileAvatar(repository, item.ownerId, item.avatarImage, item.username, 24.dp)
+                                    Text(item.username, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("♡ ${item.likeCount}", color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (feed is Remote.Ready &&
+                (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)
+            ) {
+                FloatingActionButton(
+                    onClick = { scope.launch { gridState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                        .semantics { contentDescription = "回到顶部" },
+                ) { Text("↑", style = MaterialTheme.typography.titleLarge) }
             }
         }
     }
@@ -96,8 +152,16 @@ internal fun CabinetScreen(
     revision: Int, refresh: () -> Unit, open: Open,
 ) {
     val result by load(repository, owner, revision) { repository.cabinet(owner) }
-    val action = actions()
-    var confirmBlock by remember(owner) { mutableStateOf(false) }
+    val coverAction = actions()
+    val friendAction = actions()
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && owner == currentUser) {
+            coverAction.run("封面上传失败，请检查网络或换一张照片。") {
+                if (repository.cabinetCover(uri)) refresh()
+                else coverAction.error("暂时无法上传封面，请稍后再试。")
+            }
+        }
+    }
     RemoteContent(result, refresh) { cabinet ->
         val pinned = cabinet.items.firstOrNull { it.id == cabinet.pinnedId }
         val themeColor = if (cabinet.theme == "purple") androidx.compose.ui.graphics.Color(0xFF53428F)
@@ -108,25 +172,40 @@ internal fun CabinetScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (cabinet.coverImage != null) CommunityPhoto(repository, cabinet.coverImage, cabinet.name, 1.78f)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        CommunityAvatar(repository, cabinet.avatarImage, cabinet.username + "的头像")
-                        Text(cabinet.name, style = MaterialTheme.typography.headlineSmall, color = themeColor)
+                    if (owner == currentUser) {
+                        Box(Modifier.fillMaxWidth().clickable(enabled = !coverAction.busy,
+                            onClickLabel = "更换封面", role = Role.Button) {
+                            coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) {
+                            if (cabinet.coverImage != null) {
+                                CommunityPhoto(repository, cabinet.coverImage, cabinet.name, 1.78f)
+                            } else {
+                                Box(Modifier.fillMaxWidth().aspectRatio(1.78f)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center) { Text("上传封面") }
+                            }
+                        }
+                        ActionError(coverAction)
+                    } else if (cabinet.coverImage != null) {
+                        CommunityPhoto(repository, cabinet.coverImage, cabinet.name, 1.78f)
                     }
                     if (cabinet.caption.isNotBlank()) Text(cabinet.caption)
                     if (cabinet.tags.isNotEmpty()) Text(cabinet.tags.joinToString(" · "), color = themeColor)
-                    if (owner == currentUser) {
-                        Row {
-                            TextButton(onClick = { open(Route.EditCabinet) }) { Text("编辑收藏主页") }
-                            TextButton(onClick = { open(Route.AddGoods) }) { Text("发布谷子") }
+                    if (owner != currentUser) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { open(Route.Chat(owner)) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(16.dp),
+                            ) { Text("发消息") }
+                            FriendRequestButton(repository, owner, cabinet.friendship, friendAction, refresh, open,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp))
                         }
-                    } else {
-                        Row {
-                            ReportEntry(repository, "cabinet", owner)
-                            TextButton(onClick = { confirmBlock = true }) { Text("拉黑") }
-                        }
-                        ActionError(action)
+                        ActionError(friendAction)
                     }
                 }
             }
@@ -146,17 +225,6 @@ internal fun CabinetScreen(
             }
         }
     }
-    if (confirmBlock) AlertDialog(
-        onDismissRequest = { confirmBlock = false }, title = { Text("拉黑此账号？") },
-        text = { Text("对方的公开内容会隐藏，双方不能继续发送私信。") },
-        confirmButton = {
-            TextButton(onClick = {
-                confirmBlock = false
-                action.run { repository.block(owner, true); refresh() }
-            }) { Text("拉黑") }
-        },
-        dismissButton = { TextButton(onClick = { confirmBlock = false }) { Text("取消") } },
-    )
 }
 
 @Composable
@@ -222,50 +290,95 @@ private fun GoodsForm(repository: CommunityRepository, existing: Goods?, complet
 
 @Composable
 internal fun GoodsScreen(
-    repository: CommunityRepository, id: String, viewer: String, revision: Int, refresh: () -> Unit, open: Open, deleted: () -> Unit,
+    repository: CommunityRepository, id: String, viewer: String, revision: Int, refresh: () -> Unit, open: Open,
+    deleted: () -> Unit, inboxChanged: () -> Unit, onTitle: (String) -> Unit,
 ) {
     val result by load(repository, id, revision) { repository.goods(id) }
     var message by rememberSaveable(id) { mutableStateOf("") }
     var confirmDelete by remember(id) { mutableStateOf(false) }
     val deleteAction = actions()
+    val likeAction = actions()
     val action = actions()
     RemoteContent(result, refresh) { item ->
+        LaunchedEffect(item.title) { onTitle(item.title) }
+        if (item.ownerId == viewer) {
+            ReadThrough(item.comments.orEmpty().lastOrNull { it.authorId != viewer }?.id) { through ->
+                repository.readGoodsComments(id, through)
+                inboxChanged()
+            }
+        }
         FormColumn {
             CommunityPhotoGallery(repository, item.imageIds.orEmpty().ifEmpty { listOf(item.imageId) },
-                item.title.ifBlank { "藏品图片" })
+                item.title.ifBlank { "藏品图片" }, openFullScreen = true)
+            if (item.ownerId != viewer) {
+                val author by load(repository, item.ownerId, revision) { repository.cabinet(item.ownerId) }
+                val profile = (author as? Remote.Ready)?.value
+                val username = profile?.username ?: item.username ?: "发布者"
+                Surface(
+                    onClick = { open(Route.PublicCabinet(item.ownerId)) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CommunityAvatar(repository, profile?.avatarImage, username + "的头像", 36.dp)
+                        Text(username, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             if (item.title.isNotBlank()) Text(item.title, style = MaterialTheme.typography.headlineSmall)
             Text(item.note)
             val meta = listOf(item.work, item.character, item.category).filter { it.isNotBlank() }
             if (meta.isNotEmpty()) Text(meta.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
             val tags = item.tags.orEmpty()
             if (tags.isNotEmpty()) Text(tags.joinToString(" · "))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.ownerId == viewer) {
-                    TextButton(onClick = { open(Route.EditGoods(id)) }) { Text("编辑谷子") }
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text("删除谷子", color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    TextButton(onClick = { open(Route.PublicCabinet(item.ownerId)) }) { Text("查看发布者收藏") }
-                    ReportEntry(repository, "goods", item.id)
+            FilledTonalButton(
+                onClick = { likeAction.run { repository.likeGoods(id, item.liked == 0); refresh() } },
+                enabled = !likeAction.busy,
+            ) {
+                Text(if (item.liked != 0) "♥  已点赞 · ${item.likeCount}" else "♡  点赞 · ${item.likeCount}")
+            }
+            ActionError(likeAction)
+            if (item.ownerId == viewer) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { open(Route.EditGoods(id)) }) { Text("编辑谷子") }
+                TextButton(onClick = { confirmDelete = true }) {
+                    Text("删除谷子", color = MaterialTheme.colorScheme.error)
                 }
             }
-            Text("评论", style = MaterialTheme.typography.titleLarge)
-            item.comments.orEmpty().forEach { comment ->
-                Column {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        CommunityAvatar(repository, comment.avatarImage, comment.username + "的头像", 26.dp)
-                        Text(comment.username, style = MaterialTheme.typography.titleSmall)
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            val comments = item.comments.orEmpty()
+            Text("评论 · ${comments.size}", style = MaterialTheme.typography.titleLarge)
+            if (comments.isEmpty()) {
+                Text("还没有评论", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            comments.forEach { comment ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatar(repository, comment.authorId, comment.avatarImage, comment.username, 28.dp)
+                            Text(comment.username, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            if (comment.authorId != viewer) ReportEntry(repository, "comment", comment.id.toString())
+                        }
+                        Text(comment.body, Modifier.padding(start = 36.dp, bottom = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(comment.body)
-                    ReportEntry(repository, "comment", comment.id.toString())
                 }
             }
-            Field("发表评论", message, { message = it })
-            PrimaryAction("发表评论", action, message.isNotBlank()) {
-                action.run { repository.comment(id, message.trim()); message = ""; refresh() }
-            }
+            Field("写评论", message, { message = it }, multi = true)
+            ActionError(action)
+            Button(
+                modifier = Modifier.align(Alignment.End),
+                enabled = message.isNotBlank() && !action.busy,
+                onClick = { action.run { repository.comment(id, message.trim()); message = ""; refresh() } },
+            ) { Text(if (action.busy) "正在发送…" else "发表评论") }
+
         }
     }
     if (confirmDelete) AlertDialog(

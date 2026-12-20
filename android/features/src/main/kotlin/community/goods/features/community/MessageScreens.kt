@@ -11,7 +11,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import community.goods.core.community.Chat
 import community.goods.core.community.CommunityRepository
@@ -37,28 +41,10 @@ import kotlinx.coroutines.delay
 import java.io.IOException
 
 @Composable
-internal fun ThreadsScreen(repository: CommunityRepository, revision: Int, refresh: () -> Unit, open: Open) {
-    val result by load(repository, revision) { repository.threads() }
-    RemoteContent(result, refresh) { threads ->
-        if (threads.isEmpty()) {
-            EmptyState("还没有私聊。可以在交易详情联系卖家。")
-        } else LazyColumn {
-            items(threads, key = { it.peerId }) { thread ->
-                ListItem(
-                    modifier = Modifier.clickable { open(Route.Chat(thread.peerId)) },
-                    headlineContent = { Text(thread.username) },
-                    leadingContent = { CommunityAvatar(repository, thread.avatarImage, thread.username + "的头像") },
-                    supportingContent = { Text(thread.body, maxLines = 1) },
-                    trailingContent = { Text(timeLabel(thread.createdAt), style = MaterialTheme.typography.labelSmall) },
-                )
-                HorizontalDivider()
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ChatScreen(repository: CommunityRepository, peer: String, user: String, revision: Int, refresh: () -> Unit) {
+internal fun ChatScreen(
+    repository: CommunityRepository, peer: String, user: String, revision: Int,
+    refresh: () -> Unit, inboxChanged: () -> Unit, onHeader: (String, String?) -> Unit,
+) {
     val chat by produceState<Remote<Chat>>(Remote.Loading, repository, peer, revision) {
         while (true) {
             try {
@@ -74,16 +60,16 @@ internal fun ChatScreen(repository: CommunityRepository, peer: String, user: Str
     var message by rememberSaveable(peer) { mutableStateOf("") }
     val action = actions()
     RemoteContent(chat, refresh) { current ->
+        LaunchedEffect(current.username, current.avatarImage) { onHeader(current.username, current.avatarImage) }
+        ReadThrough(current.items.lastOrNull { it.senderId == peer }?.id) { through ->
+            repository.readThread(peer, through)
+            inboxChanged()
+        }
         val list = rememberLazyListState()
         LaunchedEffect(current.items.lastOrNull()?.id) {
             if (current.items.isNotEmpty()) list.scrollToItem(current.items.lastIndex)
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                CommunityAvatar(repository, current.avatarImage, current.username + "的头像")
-                Text(current.username, style = MaterialTheme.typography.titleLarge)
-            }
             LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(current.items, key = { it.id }) { item ->
                     val mine = item.senderId == user
@@ -99,7 +85,8 @@ internal fun ChatScreen(repository: CommunityRepository, peer: String, user: Str
                 }
             }
             Column(Modifier.padding(vertical = 10.dp)) {
-                Field("输入私聊消息", message, { message = it })
+                OutlinedTextField(message, { message = it },
+                    Modifier.fillMaxWidth().semantics { contentDescription = "私信内容" }, singleLine = true)
                 PrimaryAction("发送", action, message.isNotBlank()) {
                     action.run { repository.send(peer, message.trim()); message = ""; refresh() }
                 }
@@ -110,36 +97,91 @@ internal fun ChatScreen(repository: CommunityRepository, peer: String, user: Str
 
 @Composable
 internal fun AccountCenter(
-    account: Account, repository: CommunityRepository, avatar: String?, open: Open, updated: (String) -> Unit,
+    account: Account, repository: CommunityRepository, avatar: String?, displayName: String?, open: Open,
 ) {
-    val action = actions()
     FormColumn {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            CommunityAvatar(repository, avatar, "我的头像", 60.dp)
-            Text(account.username, style = MaterialTheme.typography.headlineSmall)
+        Surface(
+            modifier = Modifier.fillMaxWidth().clickable { open(Route.AccountSettings) },
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+            ListItem(
+                leadingContent = { CommunityAvatar(repository, avatar, "我的头像", 60.dp) },
+                headlineContent = { Text(displayName ?: account.username, style = MaterialTheme.typography.titleLarge) },
+                supportingContent = { Text("账号设置") },
+                trailingContent = { Text("›") },
+                colors = androidx.compose.material3.ListItemDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            )
         }
-        PhotoPicker(
-            selected = null, enabled = !action.busy,
-            label = when {
-                action.busy -> "正在上传…"
-                avatar == null -> "上传头像"
-                else -> "更换头像"
-            },
-        ) { uri ->
-            action.run("头像上传失败，请检查网络或换一张图片。") {
-                updated(repository.uploadAvatar(uri).id)
+        Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 1.dp) {
+            Column {
+                listOf(Route.AddGoods, Route.EditCabinet, Route.Publish, Route.Saved, Route.MyListings, Route.Settings)
+                    .forEachIndexed { index, item ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ListItem(
+                            headlineContent = { Text(item.title) },
+                            trailingContent = { Text("›") },
+                            modifier = Modifier.clickable { open(item) },
+                        )
+                    }
             }
         }
-        ActionError(action)
-        Button(onClick = { open(Route.AddGoods) }) { Text("发布谷子") }
-        Button(onClick = { open(Route.Publish) }) { Text("发布出售") }
-        HorizontalDivider()
-        listOf(Route.Saved, Route.MyListings, Route.Settings).forEach { item ->
-            ListItem(
-                headlineContent = { Text(item.title) },
-                trailingContent = { Text("›") },
-                modifier = Modifier.clickable { open(item) },
-            )
+    }
+}
+
+@Composable
+internal fun AccountSettingsScreen(
+    account: Account, repository: CommunityRepository, revision: Int, refresh: () -> Unit,
+    updated: (String) -> Unit,
+) {
+    val result by load(repository, revision) { repository.settings() }
+    val profileAction = actions()
+    val passwordAction = actions()
+    RemoteContent(result, refresh) { settings ->
+        var name by rememberSaveable(settings.displayName) {
+            mutableStateOf(settings.displayName ?: account.username)
+        }
+        var school by rememberSaveable(settings.school) { mutableStateOf(settings.school) }
+        var current by remember { mutableStateOf("") }
+        var replacement by remember { mutableStateOf("") }
+        var passwordSaved by remember { mutableStateOf(false) }
+        FormColumn {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                CommunityAvatar(repository, settings.avatarImage, "我的头像", 60.dp)
+                PhotoPicker(null, !profileAction.busy, "更换头像") { uri ->
+                    profileAction.run("头像上传失败，请检查网络或换一张图片。") {
+                        updated(repository.uploadAvatar(uri).id)
+                    }
+                }
+            }
+            Text("登录账号  ${account.username}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Field("名称", name, { name = it })
+            Field("学校（选填）", school, { school = it })
+            PrimaryAction("保存资料", profileAction, name.trim().length in 1..40 && school.trim().length <= 100) {
+                profileAction.run {
+                    if (name.trim() != (settings.displayName ?: account.username)) repository.displayName(name.trim())
+                    if (school.trim() != settings.school) repository.school(school.trim())
+                    refresh()
+                }
+            }
+            HorizontalDivider()
+            Text("修改密码", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(current, { current = it; passwordSaved = false }, Modifier.fillMaxWidth(),
+                label = { Text("当前密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            OutlinedTextField(replacement, { replacement = it; passwordSaved = false }, Modifier.fillMaxWidth(),
+                label = { Text("新密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            if (passwordSaved) Text("密码已更新", color = MaterialTheme.colorScheme.primary)
+            PrimaryAction("修改密码", passwordAction,
+                current.length in 1..256 && replacement.length in 1..256 && current != replacement) {
+                passwordAction.run("修改失败，请检查当前密码或网络连接。") {
+                    repository.changePassword(account.username, current, replacement)
+                    current = ""
+                    replacement = ""
+                    passwordSaved = true
+                }
+            }
         }
     }
 }
@@ -151,12 +193,7 @@ internal fun SettingsScreen(
     val result by load(repository, revision) { repository.settings() }
     val action = actions()
     RemoteContent(result, refresh) { settings ->
-        var school by rememberSaveable { mutableStateOf(settings.school) }
         FormColumn {
-            Field("学校（选填）", school, { school = it })
-            PrimaryAction("保存学校", action) {
-                action.run { repository.school(school.trim()); refresh() }
-            }
             Text("已拉黑账号", style = MaterialTheme.typography.titleMedium)
             if (settings.blocked.isEmpty()) Text("暂无拉黑账号")
             settings.blocked.forEach { account ->

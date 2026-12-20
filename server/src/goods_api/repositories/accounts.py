@@ -69,6 +69,12 @@ class Accounts:
             ).fetchone()
         return Account(**row) if row else None
 
+    def replace_password(self, user_id, previous_hash, password_hash):
+        with self.database.connect() as c:
+            return c.execute("""
+                UPDATE accounts SET password_hash=? WHERE id=? AND password_hash=?
+            """, (password_hash, user_id, previous_hash)).rowcount == 1
+
     def revoke(self, digest: str) -> None:
         with self.database.connect() as connection:
             connection.execute("DELETE FROM sessions WHERE token_digest = ?", (digest,))

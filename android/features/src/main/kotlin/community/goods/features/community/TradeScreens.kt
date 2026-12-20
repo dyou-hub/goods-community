@@ -133,7 +133,7 @@ internal fun ListingScreen(
             if (item.archived != 0) Text("已下架", color = MaterialTheme.colorScheme.error)
             Text(item.note)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CommunityAvatar(repository, item.avatarImage, item.seller + "的头像")
+                ProfileAvatar(repository, item.sellerId, item.avatarImage, item.seller)
                 Text("卖家　" + item.seller + item.school.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty())
             }
             if (item.sellerId == user) {

@@ -43,8 +43,12 @@ class RemoteAuthRepository(context: Context, baseUrl: String) : AuthRepository {
         return account
     }
 
-    private fun apiFor(host: String): AuthApi =
-        AuthApi.create(URI(endpoint.scheme, null, host, endpoint.port, endpoint.path, null, null).toString())
+    private fun endpointFor(host: String) =
+        URI(endpoint.scheme, null, host, endpoint.port, endpoint.path, null, null).toString()
+
+    private fun apiFor(host: String): AuthApi = AuthApi.create(endpointFor(host))
+
+    override fun rememberedLogin() = sessions.recentLogin(endpointFor(serverIp))
 
     private suspend fun checkConnection(target: AuthApi) {
         val response = request(AuthFailure.Reason.Unavailable) { target.health() }
@@ -64,9 +68,11 @@ class RemoteAuthRepository(context: Context, baseUrl: String) : AuthRepository {
 
     override suspend fun register(username: String, password: String): Account =
         save(request(AuthFailure.Reason.InvalidCredentials) { api.register(Credentials(username, password)) })
+            .also { sessions.rememberLogin(endpointFor(serverIp), it.username, password) }
 
     override suspend fun login(username: String, password: String): Account =
         save(request(AuthFailure.Reason.InvalidCredentials) { api.login(Credentials(username, password)) })
+            .also { sessions.rememberLogin(endpointFor(serverIp), it.username, password) }
 
     override suspend fun logout() {
         val token = sessions.read()

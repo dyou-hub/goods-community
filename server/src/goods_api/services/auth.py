@@ -61,5 +61,13 @@ class Auth:
             raise InvalidCredentials
         return account
 
+    def change_password(self, account: Account, current: str, replacement: str):
+        try:
+            self.hasher.verify(account.password_hash, current)
+        except VerifyMismatchError as error:
+            raise InvalidCredentials from error
+        if not self.accounts.replace_password(account.id, account.password_hash, self.hasher.hash(replacement)):
+            raise InvalidCredentials
+
     def logout(self, token: str) -> None:
         self.accounts.revoke(self.digest(token))

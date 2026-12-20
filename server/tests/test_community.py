@@ -219,13 +219,137 @@ class CommunityTest(unittest.TestCase):
             self.assertEqual(detail["comments"][0]["body"], "喜欢徽章")
             self.assertEqual(client.get(f"{goods}/{second}", headers=visitor).json()["comments"], [])
 
+            tied = client.get(feed, headers=visitor, params={"sort": "popular"}).json()["goods"]
+            self.assertEqual([row["id"] for row in tied], [second, first])
+            like = f"{goods}/{first}/like"
+            for liked, count in ((True, 1), (True, 1), (False, 0), (True, 1)):
+                self.assertEqual(client.put(like, headers=visitor, json={"liked": liked}).status_code, 204)
+                detail = client.get(f"{goods}/{first}", headers=visitor).json()
+                self.assertEqual((detail["liked"], detail["like_count"]), (int(liked), count))
+            author_detail = client.get(f"{goods}/{first}", headers=author).json()
+            self.assertEqual((author_detail["liked"], author_detail["like_count"]), (0, 1))
+            counts = {row["id"]: row["like_count"] for row in client.get(feed, headers=visitor).json()["goods"]}
+            self.assertEqual(counts, {first: 1, second: 0})
+            for sort, expected in (("popular", [first, second]), ("latest", [second, first])):
+                response = client.get(feed, headers=visitor, params={"sort": sort}).json()
+                self.assertEqual(response["sort"], sort)
+                ordered = response["goods"]
+                self.assertEqual([row["id"] for row in ordered], expected)
+
+            self.assertEqual(client.put(f"{root}/settings/name", headers=visitor,
+                                        json={"display_name": "新名称"}).status_code, 204)
+            self.assertEqual(client.get(f"{root}/settings", headers=visitor).json()["display_name"], "新名称")
+            password = f"{root}/settings/password"
+            self.assertEqual(client.put(password, headers=visitor,
+                                        json={"current_password": "wrong", "new_password": "changed"}).status_code, 400)
+            self.assertEqual(client.put(password, headers=visitor,
+                                        json={"current_password": "test", "new_password": "changed"}).status_code, 204)
+            for secret, expected in (("test", 401), ("changed", 200)):
+                login = client.post("/api/v1/auth/login", json={"username": "reader", "password": secret})
+                self.assertEqual(login.status_code, expected)
+
+
             self.assertEqual(client.delete(f"{goods}/{first}", headers=visitor).status_code, 404)
             self.assertEqual(client.delete(f"{goods}/{first}", headers=author).status_code, 204)
             self.assertEqual(client.get(f"{goods}/{first}", headers=visitor).status_code, 404)
             for image in detail["image_ids"]:
                 self.assertEqual(client.get(f"{root}/images/{image}", headers=visitor).status_code, 404)
             remaining = client.get(cabinet, headers=author).json()
+            cover_endpoint = f"{root}/cabinet/cover"
+            self.assertEqual(client.put(cover_endpoint, headers=author, json={"photo": PHOTO}).status_code, 204)
+            custom = client.get(cabinet, headers=visitor).json()["cover_image"]
+            self.assertNotEqual(custom, remaining["cover_image"])
+            self.assertEqual(client.get(f"{root}/images/{custom}", headers=visitor).content, PHOTO_BYTES)
+            self.assertEqual(client.put(cover_endpoint, headers=author, json={"photo": PHOTO}).status_code, 204)
+            self.assertEqual(client.get(f"{root}/images/{custom}", headers=visitor).status_code, 404)
             self.assertIsNone(remaining["pinned_id"])
             self.assertEqual([row["id"] for row in remaining["items"]], [second])
             self.assertEqual(remaining["cover_image"], remaining["items"][0]["image_id"])
             self.assertEqual([row["id"] for row in client.get(feed, headers=visitor).json()["goods"]], [second])
+
+    def test_inbox_unread_watermarks_and_friendship_permissions(self):
+        with TemporaryDirectory() as directory, TestClient(create_app(Path(directory) / "db")) as client:
+            def register(name):
+                response = client.post("/api/v1/auth/register", json={"username": name, "password": "test"})
+                self.assertEqual(response.status_code, 201)
+                body = response.json()
+                return body["user"]["id"], {"Authorization": f"Bearer {body['token']}"}
+
+            alice_id, alice = register("alice")
+            bob_id, bob = register("bob")
+            _, carol = register("carol")
+            root = "/api/v1/community"
+
+            def inbox(headers):
+                response = client.get(f"{root}/inbox", headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+
+            self.assertEqual(inbox(alice), {"threads": [], "goods": [], "requests": [], "friends": []})
+            people = f"{root}/people"
+            self.assertEqual(client.get(people).status_code, 401)
+            visible_people = client.get(people, headers=alice).json()
+            self.assertEqual({row["username"] for row in visible_people}, {"bob", "carol"})
+            self.assertTrue(all(row["friendship"] is None for row in visible_people))
+            self.assertEqual(client.put(f"{root}/settings/name", headers=bob, json={"display_name": "星光"})
+                             .status_code, 204)
+            for query in ("BOB", "星光"):
+                found = client.get(people, headers=alice, params={"q": query}).json()
+                self.assertEqual([row["peer_id"] for row in found], [bob_id])
+
+            chat = f"{root}/threads/{alice_id}"
+            for text in ("第一条", "第二条"):
+                self.assertEqual(client.post(chat, headers=bob, json={"body": text}).status_code, 204)
+            self.assertEqual(inbox(alice)["threads"][0]["unread"], 2)
+            self.assertEqual(inbox(bob)["threads"][0]["unread"], 0)
+            received = client.get(f"{root}/threads/{bob_id}", headers=alice).json()["items"]
+            read_chat = f"{root}/threads/{bob_id}/read"
+            self.assertEqual(client.put(read_chat, headers=alice, json={"through": received[0]["id"]})
+                             .status_code, 204)
+            self.assertEqual(inbox(alice)["threads"][0]["unread"], 1)
+            self.assertEqual(client.put(read_chat, headers=alice, json={"through": received[-1]["id"]})
+                             .status_code, 204)
+            self.assertEqual(inbox(alice)["threads"][0]["unread"], 0)
+
+            posted = client.post(f"{root}/goods", headers=alice, json={"photo": PHOTO, "note": "我的徽章"})
+            self.assertEqual(posted.status_code, 201, posted.text)
+            goods_id = posted.json()["id"]
+            goods = f"{root}/goods/{goods_id}"
+            for headers in (bob, alice, bob):
+                self.assertEqual(client.post(f"{goods}/comments", headers=headers, json={"body": "喜欢"})
+                                 .status_code, 204)
+            activity = inbox(alice)["goods"][0]
+            self.assertEqual((activity["goods_id"], activity["unread"]), (goods_id, 2))
+            latest = client.get(goods, headers=alice).json()["comments"][-1]["id"]
+            self.assertEqual(client.put(f"{goods}/comments/read", headers=bob, json={"through": latest})
+                             .status_code, 404)
+            self.assertEqual(client.put(f"{goods}/comments/read", headers=alice, json={"through": latest})
+                             .status_code, 204)
+            self.assertEqual(inbox(alice)["goods"][0]["unread"], 0)
+
+            request = f"{root}/friends/{alice_id}/request"
+            for _ in range(2):
+                self.assertEqual(client.put(request, headers=bob).status_code, 204)
+            self.assertEqual([row["peer_id"] for row in inbox(alice)["requests"]], [bob_id])
+            self.assertEqual(inbox(bob)["requests"], [])
+            incoming = client.get(people, headers=alice, params={"q": "bob"}).json()
+            self.assertEqual(incoming[0]["friendship"], "incoming")
+
+            response_path = f"{root}/friends/{bob_id}/response"
+            self.assertEqual(client.put(response_path, headers=carol, json={"accepted": True}).status_code, 404)
+            self.assertEqual(client.put(response_path, headers=alice, json={"accepted": False}).status_code, 204)
+            self.assertEqual(inbox(alice)["requests"], [])
+            self.assertEqual(inbox(bob)["friends"], [])
+            self.assertEqual(client.put(request, headers=bob).status_code, 204)
+            self.assertEqual(client.put(response_path, headers=alice, json={"accepted": True}).status_code, 204)
+            self.assertEqual([row["peer_id"] for row in inbox(alice)["friends"]], [bob_id])
+            self.assertEqual([row["peer_id"] for row in inbox(bob)["friends"]], [alice_id])
+            self.assertEqual(client.get(f"{root}/cabinets/{bob_id}", headers=alice).json()["friendship"], "accepted")
+            self.assertEqual(client.put(f"{root}/blocks/{bob_id}", headers=alice, json={"blocked": True})
+                             .status_code, 204)
+            self.assertEqual(inbox(alice)["friends"], [])
+            self.assertEqual(inbox(alice)["goods"], [])
+            self.assertEqual(inbox(alice)["threads"], [])
+            self.assertEqual(client.get(people, headers=alice, params={"q": "bob"}).json(), [])
+
+            self.assertEqual(client.put(request, headers=bob).status_code, 404)
